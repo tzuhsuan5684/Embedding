@@ -1,25 +1,40 @@
 // RobotFace - 桌面語音機器人
 // Board: ESP32-S3-DevKitC-1 (N16R8)，ESP-IDF + arduino-esp32 + esp-sr。
 //
-// 已完成：F2 本機中文指令、F4 表情與觸控、F6 狀態燈、GRAFCET 狀態機。
-// 未完成：F1 喚醒詞、F3 WebSocket 問答、喇叭播放 → 先用序列埠鍵盤「模擬事件」（見 console.h）；
+// 已完成：F1 喚醒詞 + BOOT 鍵、F2 本機中文指令、F4 表情與觸控、F6 狀態燈、GRAFCET 狀態機、WiFi 狀態。
+// 未完成：F3 WebSocket 問答、喇叭播放、字幕 → 先用序列埠鍵盤「模擬事件」（見 console.h）；
 // 之後各模組做好，只要改成呼叫 post(EV_xxx) 即可，狀態機本身不用動。
 //
 //   robot.h    狀態機、本機指令、摸頭（表情觸發總表在這裡）
-//   sr.h       麥克風 + MultiNet 指令辨識
+//   sr.h       麥克風 + MultiNet 自訂喚醒詞與指令辨識（喚醒詞在這裡改）
+//   net.h      WiFi 連線狀態、SNTP 校時
 //   console.h  序列埠模擬事件與表情除錯
-//   net.h      WiFi 校時
+//   dualserial.h 序列埠輸出 Con（UART 孔與 USB 孔都通）
 //   face.h     表情引擎    overlay.h  時間/音量疊圖    lcd.h  螢幕與觸控驅動
 
 #include <Arduino.h>
+#include "dualserial.h"
 #include "lcd.h"
 #include "face.h"
 #include "overlay.h"
 #include "robot.h"
-#include "console.h"
 #include "net.h"
+#include "console.h"
+
+#define PIN_BOOT 0       // 板載 BOOT 鍵（開機後當一般按鍵，按下 = LOW）
 
 static uint16_t *fb;
+
+// BOOT 鍵：按下瞬間送 WAKE 事件（30ms 去彈跳）
+static void button_poll() {
+  static bool wasDown = false;
+  static uint32_t lastChange = 0;
+  bool down = digitalRead(PIN_BOOT) == LOW;
+  if (down == wasDown || millis() - lastChange < 30) return;
+  lastChange = millis();
+  wasDown = down;
+  if (down) post(EV_WAKE);
+}
 
 // 觸控（每 30ms 輪詢）：按下瞬間送 TOUCH 事件
 static void touch_poll() {
@@ -56,20 +71,21 @@ static void fps_report() {
   frames++;
   uint32_t elapsed = millis() - t0;
   if (elapsed < 5000) return;
-  Serial.printf("fps %.1f\n", frames * 1000.0f / elapsed);
+  Con.printf("fps %.1f\n", frames * 1000.0f / elapsed);
   t0 = millis(); frames = 0;
 }
 
 void setup() {
-  Serial.begin(115200);
+  Con.begin(115200);
   delay(300);
-  Serial.println("\nRobotFace start（? 看說明）");
+  Con.println("\nRobotFace start（? 看說明）");
   lcdInit();
   lcdFill(0x0000);
-  Serial.println(touchInit() ? "CST816S OK" : "WARNING: CST816S not responding");
+  Con.println(touchInit() ? "CST816S OK" : "WARNING: CST816S not responding");
+  pinMode(PIN_BOOT, INPUT_PULLUP);
 
   fb = (uint16_t *)malloc((size_t)FACE_RW * FACE_RH * 2);
-  if (!fb) { Serial.println("framebuffer alloc failed"); while (1) delay(1000); }
+  if (!fb) { Con.println("framebuffer alloc failed"); while (1) delay(1000); }
   face.begin(fb);
   robot_init();          // 事件佇列要在 sr 任務啟動前建立
   srInit();
@@ -79,6 +95,7 @@ void setup() {
 
 void loop() {
   console_poll();
+  button_poll();
   touch_poll();
   robot_tick();
   net_poll();

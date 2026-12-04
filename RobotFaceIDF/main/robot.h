@@ -1,13 +1,13 @@
 // robot.h - GRAFCET 狀態機（對應計劃書）：事件、轉移條件、步驟動作、本機指令、摸頭
 //
 // 事件來源：
-//   * 其他任務 / 序列埠 / 觸控 → post() 放進佇列
+//   * 喚醒詞 / BOOT 鍵 / 語音指令 / 觸控 / 網路 / 序列埠 → post() 放進佇列
 //   * 步驟內的計時器 → 到期時在 robot_tick() 直接處理（不經佇列，換步驟後不會留下過期事件）
 //
 // ── 表情觸發總表 ──────────────────────────────────────────────
 //  開機 S0          驚訝 1.2 秒 → 待機
 //  待機 S1          待機（藍燈）；沒網路 → 離線表情（紅燈）；閒置 60 秒 → 睡覺
-//  喚醒 S2          聆聽（綠燈）；若在睡覺 → 先驚訝 0.7 秒再聆聽；6 秒沒開口 → 回待機
+//  喚醒 S2          說喚醒詞或按 BOOT 鍵 → 聆聽（綠燈）；若在睡覺 → 先驚訝 0.7 秒再聆聽；6 秒沒開口 → 回待機
 //  本機指令 S3      開心一點→開心 | 生氣→生氣 | 睡覺→睡覺 | 起床→驚訝→待機
 //                   大聲一點→興奮 | 小聲一點→害羞 | 安靜→害羞 | 現在幾點→說話
 //                   聽不懂（STT 空白）→困惑 | 網路恢復→興奮
@@ -43,7 +43,7 @@ static const uint32_t kSleepAfterMs = 60000;
 // ───────── 狀態 ─────────
 static FaceEngine face;
 static Reply reply = {"neutral", ""};
-static bool wifiOk = true;               // 目前由鍵盤模擬；之後換成 WiFi.status() == WL_CONNECTED
+static bool wifiOk = true;               // 網路是否可用（由 net.h 更新；之後改成「筆電 WebSocket 已連線」）
 static int  volume = 5;                  // 喇叭音量 0~10（喇叭 F5 做好後直接套用）
 static OneShot ovTimeTimer, ovVolTimer;  // 疊在臉上的「時間 / 音量條」顯示期間
 
@@ -60,10 +60,11 @@ static Face baseFace = FACE_IDLE;                      // 目前步驟應該顯�
 
 static void post(evt_t type, int cmd = 0, uint32_t session = 0) {
   Event e = {type, cmd, session};
-  if (xQueueSend(evt_q, &e, 0) != pdTRUE) Serial.println("事件佇列已滿，事件遺失");
+  if (xQueueSend(evt_q, &e, 0) != pdTRUE) Con.println("事件佇列已滿，事件遺失");
 }
 
-// F2 辨識結果 → 事件（在 sr 任務裡呼叫）
+// F1/F2 辨識結果 → 事件（在 sr 任務裡呼叫）
+void sr_on_wake()                         { post(EV_WAKE); }
 void sr_on_hit(int cmd, uint32_t session) { post(EV_CMD_HIT, cmd, session); }
 void sr_on_miss(uint32_t session)         { post(EV_CMD_MISS, 0, session); }
 
@@ -98,7 +99,7 @@ static void set_volume(int v, Face f) {
 
 static void run_local_command(int cmd) {
   if (cmd < 0 || cmd >= CMD_ALL) cmd = CMD_CONFUSED;
-  Serial.printf("  本機指令: %s\n", kCmdName[cmd]);
+  Con.printf("  本機指令: %s\n", kCmdName[cmd]);
   switch (cmd) {
     case CMD_HAPPY:    show_and_done(FACE_HAPPY, 2500); break;
     case CMD_ANGRY:    show_and_done(FACE_ANGRY, 2500); break;
@@ -158,7 +159,7 @@ static void action() {
 // 進入步驟（含重新進入同一步驟）：取消舊計時 → 執行動作
 static void enter(step_t next) {
   if (step == S2_LISTEN && next != S2_LISTEN) sr_stop();     // 離開聆聽就停止辨識
-  if (next != step) Serial.printf("%s -> %s\n", kStepName[step], kStepName[next]);
+  if (next != step) Con.printf("%s -> %s\n", kStepName[step], kStepName[next]);
   step = next;
   stepTimer.stop(); faceTimer.stop();
   action();
@@ -234,7 +235,7 @@ static void robot_tick() {
   // 閒置太久 → 睡覺
   if (step == S1_IDLE && !asleep && wifiOk && millis() - lastActivity > kSleepAfterMs) {
     asleep = true;
-    Serial.println("閒置 → 睡覺");
+    Con.println("閒置 → 睡覺");
     enter(S1_IDLE);
   }
 }

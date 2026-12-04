@@ -1,6 +1,11 @@
-// sr.h - F2 本機指令辨識（ESP-SR MultiNet7 中文）+ INMP441 收音（I2S0, 16 kHz）
-// 進入 S2_LISTEN 時呼叫 sr_start() 開始辨識（回傳本次聆聽的編號）；離開 S2 時 sr_stop()。
+// sr.h - F1 自訂喚醒詞 + F2 本機指令辨識（都用 ESP-SR MultiNet7 中文）+ INMP441 收音（I2S0, 16 kHz）
+//
+// 喚醒詞不用 WakeNet（只能用樂鑫現成的詞），改用 MultiNet：喚醒詞也是一條「指令」，用拼音自己填。
+//   待機模式：MultiNet 持續聽，只接受喚醒詞 → sr_on_wake()
+//   指令模式：進入 S2_LISTEN 時呼叫 sr_start()（回傳本次聆聽的編號），只接受本機指令；
+//             離開 S2 時 sr_stop() 回到待機模式。
 // 結果透過 callback 回報（在 sr 任務裡呼叫），session = 產生結果的那次聆聽編號：
+//   sr_on_wake()              聽到喚醒詞
 //   sr_on_hit(cmd, session)   命中本機指令（cmd 見 commands.h）
 //   sr_on_miss(session)       有人說話但沒命中任何指令（→ 上傳筆電）
 // 完全沒人說話的情況不回報，由 S2 的 6 秒計時器處理（EV_TIMEOUT）。
@@ -14,14 +19,24 @@
 #include "esp_mn_models.h"
 #include "esp_mn_speech_commands.h"
 #include "commands.h"
+#include "dualserial.h"
 
 #define SR_PIN_SCK 4
 #define SR_PIN_WS  5
 #define SR_PIN_SD  6
 
-void sr_on_hit(int cmd, uint32_t session);     // 由 robot.h 實作
+void sr_on_wake();                             // 由 robot.h 實作
+void sr_on_hit(int cmd, uint32_t session);
 void sr_on_miss(uint32_t session);
 
+// ───────── 喚醒詞：改這裡 ─────────
+// 拼音、不加聲調、空格分隔。可以放好幾種說法。
+// 建議 3~5 個音節、日常少講、不要和下面的指令太像（疊字最好，例如「皮卡皮卡」）。
+static const char *const kWakePhrases[] = {
+  "mi qi miao miao wu",         // 米奇妙妙屋
+};
+
+// ───────── 本機指令 ─────────
 // MultiNet7 中文用「拼音、空格分隔」；同一個指令可以有多種說法
 static const struct { int id; const char *pinyin; } kSrCmds[] = {
   {CMD_HAPPY,  "kai xin yi dian"},
@@ -35,12 +50,13 @@ static const struct { int id; const char *pinyin; } kSrCmds[] = {
   {CMD_TIME,   "xian zai ji dian"},
 };
 
+static const int kSrWakeId    = 99;          // 喚醒詞在 MultiNet 裡的編號（不能和指令編號重複）
 static const int kSrTimeoutMs = 5500;        // MultiNet 自己的逾時（略小於 S2 的 6 秒）
 static const int kSrMicShift  = 14;          // INMP441 24-bit 左對齊 32-bit → 16-bit 的位移（越小越大聲）
 static const int kSrVadRms    = 350;         // 判定「有人說話」的 RMS 門檻
 
 static i2s_chan_handle_t srRx;
-static std::atomic<uint32_t> srWant{0};      // 目前要辨識的聆聽編號；0 = 不辨識
+static std::atomic<uint32_t> srWant{0};      // 目前要辨識的聆聽編號；0 = 待機模式（只聽喚醒詞）
 
 static uint32_t sr_start() {
   static uint32_t seq = 0;
@@ -68,7 +84,7 @@ static bool srMicInit() {
 }
 
 static void srFail(const char *why) {
-  Serial.printf("SR: %s（語音指令停用）\n", why);
+  Con.printf("SR: %s（語音功能停用，只能用 BOOT 鍵 / 鍵盤）\n", why);
   vTaskDelete(nullptr);
 }
 
@@ -88,54 +104,64 @@ static bool srReadChunk(int32_t *raw, int16_t *pcm, int n, int &rms) {
 
 static void srTask(void *) {
   srmodel_list_t *models = esp_srmodel_init("model");
-  char *name = models ? esp_srmodel_filter(models, ESP_MN_PREFIX, ESP_MN_CHINESE) : nullptr;
-  if (!name) srFail("找不到中文 MultiNet 模型（model 分割區沒燒？）");
-  esp_mn_iface_t *mn = esp_mn_handle_from_name(name);
+  if (!models) srFail("讀不到 model 分割區（沒燒？）");
+  char *name = esp_srmodel_filter(models, ESP_MN_PREFIX, ESP_MN_CHINESE);
+  if (!name) srFail("找不到中文 MultiNet 模型");
+  auto *mn = esp_mn_handle_from_name(name);
   if (!mn) srFail("取得 MultiNet 介面失敗");
   model_iface_data_t *md = mn->create(name, kSrTimeoutMs);
   if (!md) srFail("MultiNet 建立失敗（記憶體不足？）");
 
   esp_mn_commands_alloc(mn, md);
+  for (auto *p : kWakePhrases) esp_mn_commands_add(kSrWakeId, p);
   for (auto &c : kSrCmds) esp_mn_commands_add(c.id, c.pinyin);
   esp_mn_error_t *err = esp_mn_commands_update();
   if (err && err->num) {
-    for (int i = 0; i < err->num; i++) Serial.printf("SR: 指令加入失敗: %s\n", err->phrases[i]->string);
+    for (int i = 0; i < err->num; i++) Con.printf("SR: 指令加入失敗: %s\n", err->phrases[i]->string);
   }
 
   const int chunk = mn->get_samp_chunksize(md);       // 每次餵的取樣數（16 kHz, int16）
-  Serial.printf("SR: model=%s chunk=%d\n", name, chunk);
+  Con.printf("SR: model=%s chunk=%d 喚醒詞=\"%s\"\n", name, chunk, kWakePhrases[0]);
   int16_t *pcm = (int16_t *)heap_caps_malloc(chunk * sizeof(int16_t), MALLOC_CAP_INTERNAL);
   int32_t *raw = (int32_t *)heap_caps_malloc(chunk * sizeof(int32_t), MALLOC_CAP_INTERNAL);
   if (!pcm || !raw) srFail("記憶體不足");
 
-  uint32_t session = 0;                                // 正在處理的聆聽編號
+  uint32_t session = UINT32_MAX;                       // 目前模式：0 = 待機，其他 = 聆聽編號；初值強制第一次 clean
   bool heardSpeech = false;
-  int loud = 0;
+  int loud = 0, rms;
   for (;;) {
     uint32_t want = srWant;
-    if (!want) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
     if (want != session) { session = want; mn->clean(md); heardSpeech = false; loud = 0; }
 
-    int rms;
     if (!srReadChunk(raw, pcm, chunk, rms)) continue;
     if (rms > kSrVadRms) { if (++loud >= 3) heardSpeech = true; } else loud = 0;   // 連續 3 塊(~0.1 s)夠大聲才算說話
 
     esp_mn_state_t st = mn->detect(md, pcm);
-    if (srWant != session) continue;                   // 辨識期間已取消或重開，丟棄結果
+    if (srWant != session) continue;                   // 辨識期間模式已改變，丟棄結果
+
     if (st == ESP_MN_STATE_DETECTED) {
       esp_mn_results_t *r = mn->get_results(md);
-      if (r && r->num > 0 && srWant.compare_exchange_strong(want, 0)) {
-        Serial.printf("SR: 命中 id=%d \"%s\" prob=%.2f\n", r->command_id[0], r->string, r->prob[0]);
-        sr_on_hit(r->command_id[0], session);
+      int id = (r && r->num > 0) ? r->command_id[0] : -1;
+      bool isWake = id == kSrWakeId;
+
+      if (session == 0) {                              // ── 待機：只認喚醒詞
+        if (isWake) { Con.printf("SR: 喚醒 prob=%.2f\n", r->prob[0]); sr_on_wake(); }
+        mn->clean(md);
+      } else if (id >= 0 && !isWake && srWant.compare_exchange_strong(want, 0)) {   // ── 聆聽：只認本機指令
+        Con.printf("SR: 命中 id=%d \"%s\" prob=%.2f\n", id, r->string, r->prob[0]);
+        sr_on_hit(id, session);
+      } else {
+        mn->clean(md);                                 // 聆聽中又喊一次喚醒詞：忽略，繼續聽
       }
     } else if (st == ESP_MN_STATE_TIMEOUT) {
-      if (srWant.compare_exchange_strong(want, 0) && heardSpeech)
+      if (session == 0) mn->clean(md);                 // 待機：逾時只是重新開始聽
+      else if (srWant.compare_exchange_strong(want, 0) && heardSpeech)
         sr_on_miss(session);                           // 有說話卻沒命中 → 上傳；沒說話 → 交給 S2 計時器
     }
   }
 }
 
 static bool srInit() {
-  if (!srMicInit()) { Serial.println("SR: I2S 麥克風初始化失敗"); return false; }
+  if (!srMicInit()) { Con.println("SR: I2S 麥克風初始化失敗"); return false; }
   return xTaskCreatePinnedToCore(srTask, "sr", 8192, nullptr, 5, nullptr, 0) == pdPASS;   // 核心0；畫面在核心1
 }
