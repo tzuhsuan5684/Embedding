@@ -1,0 +1,141 @@
+// sr.h - F2 本機指令辨識（ESP-SR MultiNet7 中文）+ INMP441 收音（I2S0, 16 kHz）
+// 進入 S2_LISTEN 時呼叫 sr_start() 開始辨識（回傳本次聆聽的編號）；離開 S2 時 sr_stop()。
+// 結果透過 callback 回報（在 sr 任務裡呼叫），session = 產生結果的那次聆聽編號：
+//   sr_on_hit(cmd, session)   命中本機指令（cmd 見 commands.h）
+//   sr_on_miss(session)       有人說話但沒命中任何指令（→ 上傳筆電）
+// 完全沒人說話的情況不回報，由 S2 的 6 秒計時器處理（EV_TIMEOUT）。
+#pragma once
+#include <Arduino.h>
+#include <atomic>
+#include "driver/i2s_std.h"
+#include "esp_heap_caps.h"
+#include "model_path.h"
+#include "esp_mn_iface.h"
+#include "esp_mn_models.h"
+#include "esp_mn_speech_commands.h"
+#include "commands.h"
+
+#define SR_PIN_SCK 4
+#define SR_PIN_WS  5
+#define SR_PIN_SD  6
+
+void sr_on_hit(int cmd, uint32_t session);     // 由 robot.h 實作
+void sr_on_miss(uint32_t session);
+
+// MultiNet7 中文用「拼音、空格分隔」；同一個指令可以有多種說法
+static const struct { int id; const char *pinyin; } kSrCmds[] = {
+  {CMD_HAPPY,  "kai xin yi dian"},
+  {CMD_ANGRY,  "sheng qi"},
+  {CMD_SLEEP,  "shui jiao"},
+  {CMD_WAKEUP, "qi chuang"},
+  {CMD_LOUD,   "da sheng yi dian"},
+  {CMD_SOFT,   "xiao sheng yi dian"},
+  {CMD_SOFT,   "xiao yi dian sheng"},
+  {CMD_QUIET,  "an jing"},
+  {CMD_TIME,   "xian zai ji dian"},
+};
+
+static const int kSrTimeoutMs = 5500;        // MultiNet 自己的逾時（略小於 S2 的 6 秒）
+static const int kSrMicShift  = 14;          // INMP441 24-bit 左對齊 32-bit → 16-bit 的位移（越小越大聲）
+static const int kSrVadRms    = 350;         // 判定「有人說話」的 RMS 門檻
+
+static i2s_chan_handle_t srRx;
+static std::atomic<uint32_t> srWant{0};      // 目前要辨識的聆聽編號；0 = 不辨識
+
+static uint32_t sr_start() {
+  static uint32_t seq = 0;
+  if (++seq == 0) ++seq;
+  srWant = seq;
+  return seq;
+}
+static void sr_stop() { srWant = 0; }
+
+static bool srMicInit() {
+  i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+  cc.dma_desc_num = 6; cc.dma_frame_num = 256;
+  if (i2s_new_channel(&cc, nullptr, &srRx) != ESP_OK) return false;
+  i2s_std_config_t sc = {};
+  sc.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000);
+  sc.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO);
+  sc.slot_cfg.slot_mask = I2S_STD_SLOT_LEFT;           // L/R 腳接 GND → 左聲道
+  sc.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+  sc.gpio_cfg.bclk = (gpio_num_t)SR_PIN_SCK;
+  sc.gpio_cfg.ws   = (gpio_num_t)SR_PIN_WS;
+  sc.gpio_cfg.dout = I2S_GPIO_UNUSED;
+  sc.gpio_cfg.din  = (gpio_num_t)SR_PIN_SD;
+  if (i2s_channel_init_std_mode(srRx, &sc) != ESP_OK) return false;
+  return i2s_channel_enable(srRx) == ESP_OK;
+}
+
+static void srFail(const char *why) {
+  Serial.printf("SR: %s（語音指令停用）\n", why);
+  vTaskDelete(nullptr);
+}
+
+// 讀一塊音訊並轉成 16-bit；rms 回傳這塊的音量
+static bool srReadChunk(int32_t *raw, int16_t *pcm, int n, int &rms) {
+  size_t got = 0, need = n * sizeof(int32_t);
+  if (i2s_channel_read(srRx, raw, need, &got, 200) != ESP_OK || got < need) return false;
+  double sum = 0;
+  for (int i = 0; i < n; i++) {
+    int32_t v = raw[i] >> kSrMicShift;
+    if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
+    pcm[i] = (int16_t)v; sum += (double)v * v;
+  }
+  rms = (int)sqrt(sum / n);
+  return true;
+}
+
+static void srTask(void *) {
+  srmodel_list_t *models = esp_srmodel_init("model");
+  char *name = models ? esp_srmodel_filter(models, ESP_MN_PREFIX, ESP_MN_CHINESE) : nullptr;
+  if (!name) srFail("找不到中文 MultiNet 模型（model 分割區沒燒？）");
+  esp_mn_iface_t *mn = esp_mn_handle_from_name(name);
+  if (!mn) srFail("取得 MultiNet 介面失敗");
+  model_iface_data_t *md = mn->create(name, kSrTimeoutMs);
+  if (!md) srFail("MultiNet 建立失敗（記憶體不足？）");
+
+  esp_mn_commands_alloc(mn, md);
+  for (auto &c : kSrCmds) esp_mn_commands_add(c.id, c.pinyin);
+  esp_mn_error_t *err = esp_mn_commands_update();
+  if (err && err->num) {
+    for (int i = 0; i < err->num; i++) Serial.printf("SR: 指令加入失敗: %s\n", err->phrases[i]->string);
+  }
+
+  const int chunk = mn->get_samp_chunksize(md);       // 每次餵的取樣數（16 kHz, int16）
+  Serial.printf("SR: model=%s chunk=%d\n", name, chunk);
+  int16_t *pcm = (int16_t *)heap_caps_malloc(chunk * sizeof(int16_t), MALLOC_CAP_INTERNAL);
+  int32_t *raw = (int32_t *)heap_caps_malloc(chunk * sizeof(int32_t), MALLOC_CAP_INTERNAL);
+  if (!pcm || !raw) srFail("記憶體不足");
+
+  uint32_t session = 0;                                // 正在處理的聆聽編號
+  bool heardSpeech = false;
+  int loud = 0;
+  for (;;) {
+    uint32_t want = srWant;
+    if (!want) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
+    if (want != session) { session = want; mn->clean(md); heardSpeech = false; loud = 0; }
+
+    int rms;
+    if (!srReadChunk(raw, pcm, chunk, rms)) continue;
+    if (rms > kSrVadRms) { if (++loud >= 3) heardSpeech = true; } else loud = 0;   // 連續 3 塊(~0.1 s)夠大聲才算說話
+
+    esp_mn_state_t st = mn->detect(md, pcm);
+    if (srWant != session) continue;                   // 辨識期間已取消或重開，丟棄結果
+    if (st == ESP_MN_STATE_DETECTED) {
+      esp_mn_results_t *r = mn->get_results(md);
+      if (r && r->num > 0 && srWant.compare_exchange_strong(want, 0)) {
+        Serial.printf("SR: 命中 id=%d \"%s\" prob=%.2f\n", r->command_id[0], r->string, r->prob[0]);
+        sr_on_hit(r->command_id[0], session);
+      }
+    } else if (st == ESP_MN_STATE_TIMEOUT) {
+      if (srWant.compare_exchange_strong(want, 0) && heardSpeech)
+        sr_on_miss(session);                           // 有說話卻沒命中 → 上傳；沒說話 → 交給 S2 計時器
+    }
+  }
+}
+
+static bool srInit() {
+  if (!srMicInit()) { Serial.println("SR: I2S 麥克風初始化失敗"); return false; }
+  return xTaskCreatePinnedToCore(srTask, "sr", 8192, nullptr, 5, nullptr, 0) == pdPASS;   // 核心0；畫面在核心1
+}

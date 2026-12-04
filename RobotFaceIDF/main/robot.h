@@ -1,0 +1,243 @@
+// robot.h - GRAFCET 狀態機（對應計劃書）：事件、轉移條件、步驟動作、本機指令、摸頭
+//
+// 事件來源：
+//   * 其他任務 / 序列埠 / 觸控 → post() 放進佇列
+//   * 步驟內的計時器 → 到期時在 robot_tick() 直接處理（不經佇列，換步驟後不會留下過期事件）
+//
+// ── 表情觸發總表 ──────────────────────────────────────────────
+//  開機 S0          驚訝 1.2 秒 → 待機
+//  待機 S1          待機（藍燈）；沒網路 → 離線表情（紅燈）；閒置 60 秒 → 睡覺
+//  喚醒 S2          聆聽（綠燈）；若在睡覺 → 先驚訝 0.7 秒再聆聽；6 秒沒開口 → 回待機
+//  本機指令 S3      開心一點→開心 | 生氣→生氣 | 睡覺→睡覺 | 起床→驚訝→待機
+//                   大聲一點→興奮 | 小聲一點→害羞 | 安靜→害羞 | 現在幾點→說話
+//                   聽不懂（STT 空白）→困惑 | 網路恢復→興奮
+//  上傳/等待 S4,S5  思考（黃燈）；10 秒沒回 → 離線
+//  說話 S6          依 reply.emotion：neutral→說話 | happy | excited | surprise |
+//                   confused | shy | angry（對應表情，未知字串→說話）
+//  離線 S7          離線表情 + 紅燈，2.5 秒後回待機（待機仍維持離線表情直到網路恢復）
+//  摸頭 S8          開心 | 睡覺中被摸→驚訝→開心 | 4 秒內連摸 4 下→生氣（生氣中不理會觸摸）
+#pragma once
+#include <Arduino.h>
+#include "commands.h"
+#include "face.h"
+#include "sr.h"
+#include "timer.h"
+
+// ───────── 事件與狀態 ─────────
+typedef enum { EV_WAKE, EV_CMD_HIT, EV_CMD_MISS, EV_UPLOAD_DONE, EV_REPLY_OK, EV_TTS_END,
+               EV_TIMEOUT, EV_TOUCH, EV_DONE, EV_NOSPEECH, EV_WIFI_UP, EV_WIFI_DOWN } evt_t;
+struct Event {
+  evt_t type;
+  int cmd;              // EV_CMD_HIT 的指令編號
+  uint32_t session;     // 語音結果所屬的聆聽編號；0 = 非語音來源（例如鍵盤模擬）
+};
+typedef enum { S0_INIT, S1_IDLE, S2_LISTEN, S3_LOCAL_ACT, S4_UPLOAD,
+               S5_WAIT_REPLY, S6_SPEAK, S7_OFFLINE, S8_TOUCH } step_t;
+static const char *const kStepName[] = {"S0_INIT", "S1_IDLE", "S2_LISTEN", "S3_LOCAL_ACT", "S4_UPLOAD",
+                                        "S5_WAIT_REPLY", "S6_SPEAK", "S7_OFFLINE", "S8_TOUCH"};
+
+struct Reply { char emotion[16]; char text[64]; };
+
+static const uint32_t kSleepAfterMs = 60000;
+
+// ───────── 狀態 ─────────
+static FaceEngine face;
+static Reply reply = {"neutral", ""};
+static bool wifiOk = true;               // 目前由鍵盤模擬；之後換成 WiFi.status() == WL_CONNECTED
+static int  volume = 5;                  // 喇叭音量 0~10（喇叭 F5 做好後直接套用）
+static OneShot ovTimeTimer, ovVolTimer;  // 疊在臉上的「時間 / 音量條」顯示期間
+
+static QueueHandle_t evt_q;
+static step_t step = S0_INIT;
+static int  lastCmd = 0;
+static bool asleep = false;              // 睡覺中（待機的一種）
+static uint32_t srSession = 0;           // 目前這次聆聽的編號
+static uint32_t lastActivity = 0;
+
+static OneShot stepTimer;  static evt_t stepTimerEv;   // 步驟逾時 / 完成
+static OneShot faceTimer;  static Face  nextFace;      // 延遲換臉
+static Face baseFace = FACE_IDLE;                      // 目前步驟應該顯示的表情
+
+static void post(evt_t type, int cmd = 0, uint32_t session = 0) {
+  Event e = {type, cmd, session};
+  if (xQueueSend(evt_q, &e, 0) != pdTRUE) Serial.println("事件佇列已滿，事件遺失");
+}
+
+// F2 辨識結果 → 事件（在 sr 任務裡呼叫）
+void sr_on_hit(int cmd, uint32_t session) { post(EV_CMD_HIT, cmd, session); }
+void sr_on_miss(uint32_t session)         { post(EV_CMD_MISS, 0, session); }
+
+// ───────── 小工具：表情、計時器、狀態燈 ─────────
+static void face_set(Face f) { baseFace = f; face.set(f); }
+static void face_then(Face a, uint32_t ms, Face b) { face.set(a); baseFace = nextFace = b; faceTimer.start(ms); }
+static void start_timer(uint32_t ms, evt_t e) { stepTimerEv = e; stepTimer.start(ms); }
+
+// 狀態燈 F6（板載 RGB，GPIO48）
+enum { BLUE, GREEN, YELLOW, RED };
+static void led_set(int c) {
+  static const uint8_t rgb[4][3] = {{0, 0, 24}, {0, 24, 0}, {24, 18, 0}, {28, 0, 0}};
+  rgbLedWrite(48, rgb[c][0], rgb[c][1], rgb[c][2]);
+}
+
+// reply.emotion → 表情
+static Face emotionFace(const char *s) {
+  static const struct { const char *name; Face face; } map[] = {
+    {"happy", FACE_HAPPY}, {"excited", FACE_EXCITED}, {"surprise", FACE_SURPRISE},
+    {"confused", FACE_CONFUSED}, {"shy", FACE_SHY}, {"angry", FACE_ANGRY}};
+  for (auto &m : map) if (!strcmp(s, m.name)) return m.face;
+  return FACE_SPEAK;                     // neutral 或未知字串
+}
+
+// ───────── S3：本機指令 → 表情 ─────────
+static void show_and_done(Face f, uint32_t ms) { face_set(f); start_timer(ms, EV_DONE); }
+static void set_volume(int v, Face f) {
+  volume = constrain(v, 0, 10);
+  ovVolTimer.start(2200);
+  show_and_done(f, 2200);
+}
+
+static void run_local_command(int cmd) {
+  if (cmd < 0 || cmd >= CMD_ALL) cmd = CMD_CONFUSED;
+  Serial.printf("  本機指令: %s\n", kCmdName[cmd]);
+  switch (cmd) {
+    case CMD_HAPPY:    show_and_done(FACE_HAPPY, 2500); break;
+    case CMD_ANGRY:    show_and_done(FACE_ANGRY, 2500); break;
+    case CMD_SLEEP:    asleep = true; show_and_done(FACE_SLEEP, 600); break;
+    case CMD_WAKEUP:   asleep = false; face_then(FACE_SURPRISE, 900, FACE_IDLE); start_timer(1300, EV_DONE); break;
+    case CMD_LOUD:     set_volume(volume + 2, FACE_EXCITED); break;
+    case CMD_SOFT:     set_volume(volume - 2, FACE_SHY); break;
+    case CMD_QUIET:    set_volume(0, FACE_SHY); break;
+    case CMD_TIME:     ovTimeTimer.start(4000); show_and_done(FACE_SPEAK, 4000); break;   // 之後這裡再加播報時語音
+    case CMD_CONFUSED: show_and_done(FACE_CONFUSED, 1800); break;
+    case CMD_REJOICE:  show_and_done(FACE_EXCITED, 1500); break;
+  }
+}
+
+// ───────── S8：摸頭 ─────────
+static bool touchAnnoyed = false;        // 正在因為被摸太多次而生氣
+static void run_touch() {
+  static uint32_t taps[4];
+  static int tapN = 0;
+  uint32_t now = millis();
+  taps[tapN % 4] = now;
+  tapN++;
+  touchAnnoyed = !asleep && tapN >= 4 && now - taps[tapN % 4] < 4000;     // taps[tapN % 4] = 最近 4 下中最舊的
+  if (asleep) {
+    asleep = false; face_then(FACE_SURPRISE, 800, FACE_HAPPY); start_timer(3200, EV_DONE);
+  } else if (touchAnnoyed) {
+    show_and_done(FACE_ANGRY, 2200); tapN = 0;
+  } else {
+    show_and_done(FACE_HAPPY, 2500);
+  }
+}
+
+// ───────── GRAFCET：步驟動作（進入步驟時執行一次）─────────
+static void action() {
+  switch (step) {
+    case S0_INIT:       face_then(FACE_SURPRISE, 1200, FACE_IDLE); start_timer(1500, EV_DONE); break;
+    case S1_IDLE:
+      if (asleep)       { face_set(FACE_SLEEP);   led_set(BLUE); }
+      else if (!wifiOk) { face_set(FACE_OFFLINE); led_set(RED);  }
+      else              { face_set(FACE_IDLE);    led_set(BLUE); }
+      break;
+    case S2_LISTEN:
+      if (asleep) { asleep = false; face_then(FACE_SURPRISE, 700, FACE_LISTEN); }
+      else face_set(FACE_LISTEN);
+      led_set(GREEN); start_timer(6000, EV_TIMEOUT); srSession = sr_start(); break;
+    case S3_LOCAL_ACT:  run_local_command(lastCmd); break;
+    case S4_UPLOAD:     face_set(FACE_THINK); led_set(YELLOW);
+                        start_timer(400, EV_UPLOAD_DONE); break;          // 模擬；之後換 ws_send_audio()
+    case S5_WAIT_REPLY: face_set(FACE_THINK); led_set(YELLOW); start_timer(10000, EV_TIMEOUT); break;
+    case S6_SPEAK:      face_set(emotionFace(reply.emotion)); led_set(BLUE);
+                        start_timer(3000, EV_TTS_END); break;             // 模擬；之後由播放完成送出 TTS_END
+    case S7_OFFLINE:    face_set(FACE_OFFLINE); led_set(RED); start_timer(2500, EV_DONE); break;  // 之後播提示音
+    case S8_TOUCH:      run_touch(); break;
+  }
+}
+
+// 進入步驟（含重新進入同一步驟）：取消舊計時 → 執行動作
+static void enter(step_t next) {
+  if (step == S2_LISTEN && next != S2_LISTEN) sr_stop();     // 離開聆聽就停止辨識
+  if (next != step) Serial.printf("%s -> %s\n", kStepName[step], kStepName[next]);
+  step = next;
+  stepTimer.stop(); faceTimer.stop();
+  action();
+}
+
+// ───────── GRAFCET：轉移條件（回傳 true = 要進入 next）─────────
+static bool transition(const Event &e, step_t &next) {
+  const evt_t ev = e.type;
+  switch (step) {
+    case S0_INIT:
+      if (ev == EV_DONE) { next = S1_IDLE; return true; }
+      break;
+    case S1_IDLE:
+      if (ev == EV_WAKE)      { next = S2_LISTEN;  return true; }
+      if (ev == EV_TOUCH)     { next = S8_TOUCH;   return true; }
+      if (ev == EV_WIFI_DOWN) { next = S7_OFFLINE; return true; }
+      if (ev == EV_WIFI_UP)   { lastCmd = CMD_REJOICE; next = S3_LOCAL_ACT; return true; }
+      break;
+    case S2_LISTEN:
+      if (ev == EV_CMD_HIT)   { lastCmd = e.cmd; next = S3_LOCAL_ACT; return true; }
+      if (ev == EV_CMD_MISS)  { next = wifiOk ? S4_UPLOAD : S7_OFFLINE; return true; }
+      if (ev == EV_TIMEOUT)   { next = S1_IDLE; return true; }
+      break;
+    case S4_UPLOAD:
+      if (ev == EV_UPLOAD_DONE) { next = S5_WAIT_REPLY; return true; }
+      if (ev == EV_WIFI_DOWN)   { next = S7_OFFLINE; return true; }
+      break;
+    case S5_WAIT_REPLY:
+      if (ev == EV_REPLY_OK)  { next = S6_SPEAK; return true; }
+      if (ev == EV_NOSPEECH)  { lastCmd = CMD_CONFUSED; next = S3_LOCAL_ACT; return true; }
+      if (ev == EV_TIMEOUT || ev == EV_WIFI_DOWN) { next = S7_OFFLINE; return true; }
+      break;
+    case S6_SPEAK:
+      if (ev == EV_TTS_END)   { next = S1_IDLE; return true; }
+      break;
+    case S3_LOCAL_ACT:
+      if (ev == EV_DONE)      { next = S1_IDLE; return true; }
+      break;
+    case S7_OFFLINE:
+      if (ev == EV_DONE)      { next = S1_IDLE; return true; }
+      if (ev == EV_WIFI_UP)   { lastCmd = CMD_REJOICE; next = S3_LOCAL_ACT; return true; }
+      break;
+    case S8_TOUCH:
+      if (ev == EV_DONE)      { next = S1_IDLE; return true; }
+      if (ev == EV_TOUCH && !touchAnnoyed) { next = S8_TOUCH; return true; }   // 連續摸頭：重新進入以累計次數
+      break;
+  }
+  return false;
+}
+
+static void dispatch(const Event &e) {
+  if (e.session && e.session != srSession) return;     // 上一次聆聽遲到的語音結果
+  lastActivity = millis();
+  step_t next;
+  if (transition(e, next)) enter(next);
+}
+
+// ───────── 對外介面 ─────────
+static void robot_init() { evt_q = xQueueCreate(16, sizeof(Event)); }
+
+static void robot_start() {
+  lastActivity = millis();
+  action();                              // 進入 S0_INIT
+}
+
+static void robot_tick() {
+  Event e;
+  while (xQueueReceive(evt_q, &e, 0) == pdTRUE) dispatch(e);
+
+  if (stepTimer.expired()) dispatch({stepTimerEv, 0, 0});
+  if (faceTimer.expired()) face.set(nextFace);
+
+  // 閒置太久 → 睡覺
+  if (step == S1_IDLE && !asleep && wifiOk && millis() - lastActivity > kSleepAfterMs) {
+    asleep = true;
+    Serial.println("閒置 → 睡覺");
+    enter(S1_IDLE);
+  }
+}
+
+// 除錯表情結束後，換回目前步驟的表情
+static void robot_restore_face() { face.set(baseFace); }

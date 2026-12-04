@@ -1,0 +1,34 @@
+# ── ESP-IDF 編譯產物 ──
+build/
+sdkconfig.old
+
+# 元件管理器下載的套件（由 dependencies.lock 還原，執行 idf.py build 會自動下載）
+managed_components/
+
+# ── 機密：WiFi 帳密 ──
+# 複製 wifi_config.example.h 為 wifi_config.h 後再填入
+RobotFaceIDF/main/wifi_config.h
+
+# ── 本機備份 ──
+RobotFaceIDF/main_backup_*/
+
+# ── 工具 / 編輯器 ──
+.deepeval/
+.vscode/*
+!.vscode/settings.json
+.cache/
+.clangd/
+*.swp
+*~
+
+# ── 作業系統 ──
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Python（筆電端伺服器之後會用到）──
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
