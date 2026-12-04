@@ -9,6 +9,7 @@
 //   sr_on_hit(cmd, session)   命中本機指令（cmd 見 commands.h）
 //   sr_on_miss(session)       有人說話但沒命中任何指令（→ 上傳筆電）
 // 完全沒人說話的情況不回報，由 S2 的 6 秒計時器處理（EV_TIMEOUT）。
+// 喇叭出聲時（spk_active）暫停辨識，避免機器人聽到自己的聲音而誤觸發。
 #pragma once
 #include <Arduino.h>
 #include <atomic>
@@ -20,6 +21,7 @@
 #include "esp_mn_speech_commands.h"
 #include "commands.h"
 #include "dualserial.h"
+#include "speaker.h"
 
 #define SR_PIN_SCK 4
 #define SR_PIN_WS  5
@@ -127,13 +129,15 @@ static void srTask(void *) {
   if (!pcm || !raw) srFail("記憶體不足");
 
   uint32_t session = UINT32_MAX;                       // 目前模式：0 = 待機，其他 = 聆聽編號；初值強制第一次 clean
-  bool heardSpeech = false;
+  bool heardSpeech = false, muted = false;
   int loud = 0, rms;
   for (;;) {
     uint32_t want = srWant;
     if (want != session) { session = want; mn->clean(md); heardSpeech = false; loud = 0; }
 
     if (!srReadChunk(raw, pcm, chunk, rms)) continue;
+    if (spk_active()) { muted = true; continue; }       // 喇叭出聲中：丟掉這段，免得聽到自己的聲音
+    if (muted) { muted = false; mn->clean(md); heardSpeech = false; loud = 0; }
     if (rms > kSrVadRms) { if (++loud >= 3) heardSpeech = true; } else loud = 0;   // 連續 3 塊(~0.1 s)夠大聲才算說話
 
     esp_mn_state_t st = mn->detect(md, pcm);

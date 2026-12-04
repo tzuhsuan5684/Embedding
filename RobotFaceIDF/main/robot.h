@@ -20,6 +20,7 @@
 #include <Arduino.h>
 #include "commands.h"
 #include "face.h"
+#include "speaker.h"
 #include "sr.h"
 #include "timer.h"
 
@@ -93,6 +94,8 @@ static Face emotionFace(const char *s) {
 static void show_and_done(Face f, uint32_t ms) { face_set(f); start_timer(ms, EV_DONE); }
 static void set_volume(int v, Face f) {
   volume = constrain(v, 0, 10);
+  spk_set_volume(volume);
+  spk_play(SND_VOLUME);                  // 用新音量響一聲讓人聽到大小（音量 0 就沒聲音）
   ovVolTimer.start(2200);
   show_and_done(f, 2200);
 }
@@ -101,16 +104,16 @@ static void run_local_command(int cmd) {
   if (cmd < 0 || cmd >= CMD_ALL) cmd = CMD_CONFUSED;
   Con.printf("  本機指令: %s\n", kCmdName[cmd]);
   switch (cmd) {
-    case CMD_HAPPY:    show_and_done(FACE_HAPPY, 2500); break;
-    case CMD_ANGRY:    show_and_done(FACE_ANGRY, 2500); break;
-    case CMD_SLEEP:    asleep = true; show_and_done(FACE_SLEEP, 600); break;
-    case CMD_WAKEUP:   asleep = false; face_then(FACE_SURPRISE, 900, FACE_IDLE); start_timer(1300, EV_DONE); break;
+    case CMD_HAPPY:    spk_play(SND_HAPPY); show_and_done(FACE_HAPPY, 2500); break;
+    case CMD_ANGRY:    spk_play(SND_ANGRY); show_and_done(FACE_ANGRY, 2500); break;
+    case CMD_SLEEP:    spk_play(SND_SLEEP); asleep = true; show_and_done(FACE_SLEEP, 600); break;
+    case CMD_WAKEUP:   spk_play(SND_SURPRISE); asleep = false; face_then(FACE_SURPRISE, 900, FACE_IDLE); start_timer(1300, EV_DONE); break;
     case CMD_LOUD:     set_volume(volume + 2, FACE_EXCITED); break;
     case CMD_SOFT:     set_volume(volume - 2, FACE_SHY); break;
     case CMD_QUIET:    set_volume(0, FACE_SHY); break;
-    case CMD_TIME:     ovTimeTimer.start(4000); show_and_done(FACE_SPEAK, 4000); break;   // 之後這裡再加播報時語音
-    case CMD_CONFUSED: show_and_done(FACE_CONFUSED, 1800); break;
-    case CMD_REJOICE:  show_and_done(FACE_EXCITED, 1500); break;
+    case CMD_TIME:     spk_play(SND_OK); ovTimeTimer.start(4000); show_and_done(FACE_SPEAK, 4000); break;   // 語音報時要有中文語音，之後由筆電 TTS 或預錄音檔做
+    case CMD_CONFUSED: spk_play(SND_CONFUSED); show_and_done(FACE_CONFUSED, 1800); break;
+    case CMD_REJOICE:  spk_play(SND_HAPPY); show_and_done(FACE_EXCITED, 1500); break;
   }
 }
 
@@ -124,18 +127,18 @@ static void run_touch() {
   tapN++;
   touchAnnoyed = !asleep && tapN >= 4 && now - taps[tapN % 4] < 4000;     // taps[tapN % 4] = 最近 4 下中最舊的
   if (asleep) {
-    asleep = false; face_then(FACE_SURPRISE, 800, FACE_HAPPY); start_timer(3200, EV_DONE);
+    spk_play(SND_SURPRISE); asleep = false; face_then(FACE_SURPRISE, 800, FACE_HAPPY); start_timer(3200, EV_DONE);
   } else if (touchAnnoyed) {
-    show_and_done(FACE_ANGRY, 2200); tapN = 0;
+    spk_play(SND_ANGRY); show_and_done(FACE_ANGRY, 2200); tapN = 0;
   } else {
-    show_and_done(FACE_HAPPY, 2500);
+    spk_play(SND_GIGGLE); show_and_done(FACE_HAPPY, 2500);
   }
 }
 
 // ───────── GRAFCET：步驟動作（進入步驟時執行一次）─────────
 static void action() {
   switch (step) {
-    case S0_INIT:       face_then(FACE_SURPRISE, 1200, FACE_IDLE); start_timer(1500, EV_DONE); break;
+    case S0_INIT:       spk_play(SND_BOOT); face_then(FACE_SURPRISE, 1200, FACE_IDLE); start_timer(1500, EV_DONE); break;
     case S1_IDLE:
       if (asleep)       { face_set(FACE_SLEEP);   led_set(BLUE); }
       else if (!wifiOk) { face_set(FACE_OFFLINE); led_set(RED);  }
@@ -144,14 +147,15 @@ static void action() {
     case S2_LISTEN:
       if (asleep) { asleep = false; face_then(FACE_SURPRISE, 700, FACE_LISTEN); }
       else face_set(FACE_LISTEN);
+      spk_play(SND_WAKE);                // 叮咚：提示可以開始說話（播放時辨識會暫停，約 0.3 秒）
       led_set(GREEN); start_timer(6000, EV_TIMEOUT); srSession = sr_start(); break;
     case S3_LOCAL_ACT:  run_local_command(lastCmd); break;
     case S4_UPLOAD:     face_set(FACE_THINK); led_set(YELLOW);
                         start_timer(400, EV_UPLOAD_DONE); break;          // 模擬；之後換 ws_send_audio()
     case S5_WAIT_REPLY: face_set(FACE_THINK); led_set(YELLOW); start_timer(10000, EV_TIMEOUT); break;
     case S6_SPEAK:      face_set(emotionFace(reply.emotion)); led_set(BLUE);
-                        start_timer(3000, EV_TTS_END); break;             // 模擬；之後由播放完成送出 TTS_END
-    case S7_OFFLINE:    face_set(FACE_OFFLINE); led_set(RED); start_timer(2500, EV_DONE); break;  // 之後播提示音
+                        start_timer(3000, EV_TTS_END); break;             // 模擬；之後 TTS 語音由 spk_play_pcm() 播放，播完送出 TTS_END
+    case S7_OFFLINE:    spk_play(SND_OFFLINE); face_set(FACE_OFFLINE); led_set(RED); start_timer(2500, EV_DONE); break;
     case S8_TOUCH:      run_touch(); break;
   }
 }
@@ -222,6 +226,7 @@ static void robot_init() { evt_q = xQueueCreate(16, sizeof(Event)); }
 
 static void robot_start() {
   lastActivity = millis();
+  spk_set_volume(volume);
   action();                              // 進入 S0_INIT
 }
 

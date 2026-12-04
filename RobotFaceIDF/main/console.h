@@ -1,6 +1,6 @@
 // console.h - 序列埠 115200 鍵盤：模擬事件 + 表情除錯
 //  w 喚醒   k 下一個本機指令命中   u 指令沒命中(上傳筆電)   y 筆電回覆(emotion 輪流換)
-//  g 聽不懂(STT 空白)   x 逾時   t 摸頭   n 網路 通/斷（見 net.h）   v 顯示音量   ? 說明
+//  g 聽不懂(STT 空白)   x 逾時   t 摸頭   n 網路 通/斷（見 net.h）   v 顯示音量   p 試聽提示音(輪流)   ? 說明
 //  除錯：1~9 a b c 直接顯示表情（待機 聆聽 思考 說話 開心 生氣 睡覺 離線 驚訝 興奮 困惑 害羞）
 //        d 表情輪播 demo
 #pragma once
@@ -18,7 +18,7 @@ static OneShot demoTimer;
 
 static void console_help() {
   Con.println("w 喚醒 | k 本機指令命中(輪流) | u 沒命中→上傳 | y 筆電回覆(emotion輪流) | g 聽不懂 | x 逾時");
-  Con.println("t 摸頭 | n 網路通/斷 | v 音量 | d 輪播 | 1~9 a b c 直接顯示表情");
+  Con.println("t 摸頭 | n 網路通/斷 | v 音量 | p 試聽提示音 | d 輪播 | 1~9 a b c 直接顯示表情");
   Con.println("（實機：說喚醒詞或按 BOOT 鍵 = 喚醒）");
 }
 
@@ -37,7 +37,7 @@ static void demo_set(bool on) {
 }
 
 static void handleKey(char c) {
-  static int cmdIdx = 0, emoIdx = 0;
+  static int cmdIdx = 0, emoIdx = 0, sndIdx = 0;
   static const char *const emos[] = {"neutral", "happy", "excited", "surprise", "confused", "shy", "angry"};
   static const int emoCount = sizeof(emos) / sizeof(emos[0]);
 
@@ -62,6 +62,10 @@ static void handleKey(char c) {
     case 't': post(EV_TOUCH); break;
     case 'n': net_toggle(); break;
     case 'v': Con.printf("音量=%d\n", volume); break;
+    case 'p':
+      Con.printf("提示音: %s\n", kSoundName[sndIdx]);
+      spk_play((Sound)sndIdx);
+      sndIdx = (sndIdx + 1) % SND_COUNT; break;
     case 'd': demo_set(!demo); break;
     case '?': console_help(); break;
   }

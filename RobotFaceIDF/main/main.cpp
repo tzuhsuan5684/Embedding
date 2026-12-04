@@ -2,10 +2,11 @@
 // Board: ESP32-S3-DevKitC-1 (N16R8)，ESP-IDF + arduino-esp32 + esp-sr。
 //
 // 已完成：F1 喚醒詞 + BOOT 鍵、F2 本機中文指令、F4 表情與觸控、F6 狀態燈、GRAFCET 狀態機、WiFi 狀態。
-// 未完成：F3 WebSocket 問答、喇叭播放、字幕 → 先用序列埠鍵盤「模擬事件」（見 console.h）；
+// 未完成：F3 WebSocket 問答（錄音、上傳、TTS 串流）、字幕 → 先用序列埠鍵盤「模擬事件」（見 console.h）；
 // 之後各模組做好，只要改成呼叫 post(EV_xxx) 即可，狀態機本身不用動。
 //
 //   robot.h    狀態機、本機指令、摸頭（表情觸發總表在這裡）
+//   speaker.h  喇叭播放（提示音、PCM 串流）
 //   sr.h       麥克風 + MultiNet 自訂喚醒詞與指令辨識（喚醒詞在這裡改）
 //   net.h      WiFi 連線狀態、SNTP 校時
 //   console.h  序列埠模擬事件與表情除錯
@@ -88,6 +89,7 @@ void setup() {
   if (!fb) { Con.println("framebuffer alloc failed"); while (1) delay(1000); }
   face.begin(fb);
   robot_init();          // 事件佇列要在 sr 任務啟動前建立
+  if (!spkInit()) Con.println("WARNING: 喇叭初始化失敗");
   srInit();
   net_begin();
   robot_start();
