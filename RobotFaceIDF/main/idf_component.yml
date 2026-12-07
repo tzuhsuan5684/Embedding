@@ -2,3 +2,4 @@ dependencies:
   idf: ">=5.5"
   espressif/arduino-esp32: "^3.3.0"
   espressif/esp-sr: "^2.0.0"
+  espressif/esp_websocket_client: "^1.4.0"

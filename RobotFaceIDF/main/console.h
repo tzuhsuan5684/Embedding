@@ -1,6 +1,7 @@
 // console.h - 序列埠 115200 鍵盤：模擬事件 + 表情除錯
 //  w 喚醒   k 下一個本機指令命中   u 指令沒命中(上傳筆電)   y 筆電回覆(emotion 輪流換)
 //  g 聽不懂(STT 空白)   x 逾時   t 摸頭   n 網路 通/斷（見 net.h）   v 顯示音量   p 試聽提示音(輪流)   ? 說明
+//  m 記憶體：內部 RAM / PSRAM 剩多少、各任務堆疊還剩多少（調堆疊大小用）
 //  除錯：1~9 a b c 直接顯示表情（待機 聆聽 思考 說話 開心 生氣 睡覺 離線 驚訝 興奮 困惑 害羞）
 //        d 表情輪播 demo
 #pragma once
@@ -8,6 +9,7 @@
 #include "dualserial.h"
 #include "robot.h"
 #include "net.h"
+#include "esp_heap_caps.h"
 
 static const char *const kFaceName[FACE_COUNT] = {"待機", "聆聽", "思考", "說話", "開心", "生氣", "睡覺", "離線",
                                                   "驚訝", "興奮", "困惑", "害羞"};
@@ -18,7 +20,7 @@ static OneShot demoTimer;
 
 static void console_help() {
   Con.println("w 喚醒 | k 本機指令命中(輪流) | u 沒命中→上傳 | y 筆電回覆(emotion輪流) | g 聽不懂 | x 逾時");
-  Con.println("t 摸頭 | n 網路通/斷 | v 音量 | p 試聽提示音 | d 輪播 | 1~9 a b c 直接顯示表情");
+  Con.println("t 摸頭 | n 網路通/斷 | v 音量 | p 試聽提示音 | d 輪播 | m 記憶體 | 1~9 a b c 直接顯示表情");
   Con.println("（實機：說喚醒詞或按 BOOT 鍵 = 喚醒）");
 }
 
@@ -34,6 +36,25 @@ static void demo_set(bool on) {
   Con.printf("demo %s\n", on ? "ON" : "OFF");
   if (on) demo_next();
   else { demoTimer.stop(); robot_restore_face(); }
+}
+
+// 記憶體報告：剩餘 / 開機以來最低 / 最大連續區塊；堆疊數字 = 開機以來最少還剩幾 bytes（太接近 0 會當機，太多可以調小）
+static void mem_report() {
+  auto heap = [](const char *name, uint32_t caps) {
+    Con.printf("  %-6s 剩 %6u  最低 %6u  最大區塊 %6u\n", name, (unsigned)heap_caps_get_free_size(caps),
+               (unsigned)heap_caps_get_minimum_free_size(caps), (unsigned)heap_caps_get_largest_free_block(caps));
+  };
+  Con.println("記憶體（bytes）：");
+  heap("內部", MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  heap("DMA", MALLOC_CAP_DMA);
+  heap("PSRAM", MALLOC_CAP_SPIRAM);
+  static const char *const tasks[] = {"loopTask", "sr", "spk", "wsup", "websocket_task", "tiT", "wifi", "sys_evt", "esp_timer"};
+  Con.print("堆疊剩餘：");
+  for (auto *t : tasks) {
+    TaskHandle_t h = xTaskGetHandle(t);
+    if (h) Con.printf(" %s=%u", t, (unsigned)uxTaskGetStackHighWaterMark(h));
+  }
+  Con.println();
 }
 
 static void handleKey(char c) {
@@ -54,6 +75,8 @@ static void handleKey(char c) {
     case 'u': post(EV_CMD_MISS); break;
     case 'y':
       strlcpy(reply.emotion, emos[emoIdx], sizeof(reply.emotion));
+      strlcpy(reply.text, "（模擬回覆）", sizeof(reply.text));
+      reply.sim = true;
       Con.printf("  reply.emotion=%s\n", reply.emotion);
       emoIdx = (emoIdx + 1) % emoCount;
       post(EV_REPLY_OK); break;
@@ -67,6 +90,7 @@ static void handleKey(char c) {
       spk_play((Sound)sndIdx);
       sndIdx = (sndIdx + 1) % SND_COUNT; break;
     case 'd': demo_set(!demo); break;
+    case 'm': mem_report(); break;
     case '?': console_help(); break;
   }
 }

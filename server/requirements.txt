@@ -1,0 +1,8 @@
+# 測試模式（python server.py --mock）只需要前兩個
+websockets>=13
+numpy
+# 正式模式
+faster-whisper
+ollama
+edge-tts
+miniaudio

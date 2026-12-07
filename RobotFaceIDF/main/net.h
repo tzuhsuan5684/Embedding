@@ -5,7 +5,7 @@
 //   只校時        另外 #define WIFI_KEEP_ON 0：校到時間或 20 秒連不上就關 WiFi（USB 供電不穩時用），
 //                 網路通/斷改由 n 鍵模擬。
 //   模擬          WIFI_ENABLE=0 或沒填 SSID：不開 WiFi，網路通/斷由 n 鍵模擬。
-// 之後 F3 做 WebSocket 時，wifiOk 應改成「WebSocket 已連上筆電」。
+// 常駐模式且有設 SERVER_URL 時，「網路正常」= WiFi 連上 且 WebSocket 連上筆電（F5 離線降級的判斷）。
 #pragma once
 #include <Arduino.h>
 #include <WiFi.h>
@@ -13,6 +13,7 @@
 #include "wifi_config.h"
 #include "dualserial.h"
 #include "robot.h"
+#include "ws.h"
 
 #ifndef WIFI_KEEP_ON
 #define WIFI_KEEP_ON 1
@@ -52,6 +53,7 @@ static void net_begin() {
   netRadioOn = true;
   netStart = netRawChangeAt = millis();
   Con.println(netMode == NET_LIVE ? "WiFi 連線中（常駐）" : "WiFi 連線中（只校時，完成後關閉）");
+  if (netMode == NET_LIVE) ws_begin();                          // 筆電伺服器（連不上會自己重試）
 }
 
 static void net_poll() {
@@ -69,7 +71,7 @@ static void net_poll() {
   }
 
   // NET_LIVE：連上立刻算恢復；斷線要持續一段時間才算中斷
-  bool up = WiFi.status() == WL_CONNECTED;
+  bool up = WiFi.status() == WL_CONNECTED && (!ws_enabled() || ws_connected());
   if (up != netRawUp) { netRawUp = up; netRawChangeAt = now; }
   if (up) net_set_ok(true);
   else if (now - netRawChangeAt >= kDownDebounceMs && now - netStart >= kBootGraceMs) net_set_ok(false);

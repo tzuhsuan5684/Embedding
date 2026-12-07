@@ -11,9 +11,13 @@
 //  本機指令 S3      開心一點→開心 | 生氣→生氣 | 睡覺→睡覺 | 起床→驚訝→待機
 //                   大聲一點→興奮 | 小聲一點→害羞 | 安靜→害羞 | 現在幾點→說話
 //                   聽不懂（STT 空白）→困惑 | 網路恢復→興奮
-//  上傳/等待 S4,S5  思考（黃燈）；10 秒沒回 → 離線
+//  上傳/等待 S4,S5  思考（黃燈）；上傳 8 秒沒完成或 10 秒沒回覆 → 離線；筆電說沒聽到內容 → 困惑
 //  說話 S6          依 reply.emotion：neutral→說話 | happy | excited | surprise |
-//                   confused | shy | angry（對應表情，未知字串→說話）
+//                   confused | shy | angry（對應表情，未知字串→說話）；播放筆電的 TTS 語音
+//                   說話中按 BOOT 鍵 → 打斷，直接重新聆聽
+//  連續對話       喚醒一次可以一直講：本機指令演完、或回答講完，會自動再聆聽（叮咚），
+//                   6 秒沒開口才回待機。「睡覺」指令、網路恢復的歡呼不會接著聆聽。
+//  隨時喚醒         除了開機動畫，任何步驟說喚醒詞或按 BOOT 鍵都直接進聆聽（不必等表情演完、等回覆）
 //  離線 S7          離線表情 + 紅燈，2.5 秒後回待機（待機仍維持離線表情直到網路恢復）
 //  摸頭 S8          開心 | 睡覺中被摸→驚訝→開心 | 4 秒內連摸 4 下→生氣（生氣中不理會觸摸）
 #pragma once
@@ -37,15 +41,27 @@ typedef enum { S0_INIT, S1_IDLE, S2_LISTEN, S3_LOCAL_ACT, S4_UPLOAD,
 static const char *const kStepName[] = {"S0_INIT", "S1_IDLE", "S2_LISTEN", "S3_LOCAL_ACT", "S4_UPLOAD",
                                         "S5_WAIT_REPLY", "S6_SPEAK", "S7_OFFLINE", "S8_TOUCH"};
 
-struct Reply { char emotion[16]; char text[64]; };
+struct Reply {
+  char emotion[16];
+  char text[256];       // 中文 UTF-8 一個字 3 bytes，約 80 字
+  bool sim;             // 鍵盤模擬的回覆（沒有 TTS 語音，S6 用固定 3 秒）
+};
 
-static const uint32_t kSleepAfterMs = 60000;
+static const uint32_t kSleepAfterMs     = 60000;
+static const uint32_t kUploadTimeoutMs  = 8000;    // S4 上傳錄音的上限
+static const uint32_t kReplyTimeoutMs   = 10000;   // S5 等筆電回覆的上限（計劃書：10 秒內顯示離線）
+static const uint32_t kSpeakTimeoutMs   = 30000;   // S6 保險：沒收到 tts_end 也回待機
+
+// F3 問答（ws.h 實作）
+static bool ws_enabled();
+static void ws_begin_turn(uint32_t turn);
+static void ws_cancel();
 
 // ───────── 狀態 ─────────
 static FaceEngine face;
-static Reply reply = {"neutral", ""};
-static bool wifiOk = true;               // 網路是否可用（由 net.h 更新；之後改成「筆電 WebSocket 已連線」）
-static int  volume = 5;                  // 喇叭音量 0~10（喇叭 F5 做好後直接套用）
+static Reply reply = {"neutral", "", true};
+static bool wifiOk = true;               // 網路是否可用（由 net.h 更新：WiFi 連上，且有設伺服器時 WebSocket 也連上）
+static int  volume = 0;                  // 喇叭音量 0~10；預設靜音，說「大聲一點」打開
 static OneShot ovTimeTimer, ovVolTimer;  // 疊在臉上的「時間 / 音量條」顯示期間
 
 static QueueHandle_t evt_q;
@@ -54,6 +70,7 @@ static int  lastCmd = 0;
 static bool asleep = false;              // 睡覺中（待機的一種）
 static uint32_t srSession = 0;           // 目前這次聆聽的編號
 static uint32_t lastActivity = 0;
+static bool convo = false;               // 對話中：本機指令/回答結束後自動再聆聽（進 S2 開始，回待機/離線結束）
 
 static OneShot stepTimer;  static evt_t stepTimerEv;   // 步驟逾時 / 完成
 static OneShot faceTimer;  static Face  nextFace;      // 延遲換臉
@@ -140,22 +157,27 @@ static void action() {
   switch (step) {
     case S0_INIT:       spk_play(SND_BOOT); face_then(FACE_SURPRISE, 1200, FACE_IDLE); start_timer(1500, EV_DONE); break;
     case S1_IDLE:
+      convo = false;
       if (asleep)       { face_set(FACE_SLEEP);   led_set(BLUE); }
       else if (!wifiOk) { face_set(FACE_OFFLINE); led_set(RED);  }
       else              { face_set(FACE_IDLE);    led_set(BLUE); }
       break;
     case S2_LISTEN:
+      convo = true;
       if (asleep) { asleep = false; face_then(FACE_SURPRISE, 700, FACE_LISTEN); }
       else face_set(FACE_LISTEN);
       spk_play(SND_WAKE);                // 叮咚：提示可以開始說話（播放時辨識會暫停，約 0.3 秒）
       led_set(GREEN); start_timer(6000, EV_TIMEOUT); srSession = sr_start(); break;
     case S3_LOCAL_ACT:  run_local_command(lastCmd); break;
     case S4_UPLOAD:     face_set(FACE_THINK); led_set(YELLOW);
-                        start_timer(400, EV_UPLOAD_DONE); break;          // 模擬；之後換 ws_send_audio()
-    case S5_WAIT_REPLY: face_set(FACE_THINK); led_set(YELLOW); start_timer(10000, EV_TIMEOUT); break;
+                        if (ws_enabled()) { start_timer(kUploadTimeoutMs, EV_TIMEOUT); ws_begin_turn(srSession); }
+                        else start_timer(400, EV_UPLOAD_DONE);            // 沒設伺服器：模擬上傳，回覆用鍵盤 y / g
+                        break;
+    case S5_WAIT_REPLY: face_set(FACE_THINK); led_set(YELLOW); start_timer(kReplyTimeoutMs, EV_TIMEOUT); break;
     case S6_SPEAK:      face_set(emotionFace(reply.emotion)); led_set(BLUE);
-                        start_timer(3000, EV_TTS_END); break;             // 模擬；之後 TTS 語音由 spk_play_pcm() 播放，播完送出 TTS_END
-    case S7_OFFLINE:    spk_play(SND_OFFLINE); face_set(FACE_OFFLINE); led_set(RED); start_timer(2500, EV_DONE); break;
+                        // 真的回覆：TTS 播完由 ws_poll() 送 EV_TTS_END，計時器只是保險；模擬回覆：3 秒
+                        start_timer(reply.sim ? 3000 : kSpeakTimeoutMs, EV_TTS_END); break;
+    case S7_OFFLINE:    convo = false; spk_play(SND_OFFLINE); face_set(FACE_OFFLINE); led_set(RED); start_timer(2500, EV_DONE); break;
     case S8_TOUCH:      run_touch(); break;
   }
 }
@@ -163,6 +185,12 @@ static void action() {
 // 進入步驟（含重新進入同一步驟）：取消舊計時 → 執行動作
 static void enter(step_t next) {
   if (step == S2_LISTEN && next != S2_LISTEN) sr_stop();     // 離開聆聽就停止辨識
+  bool inQA = step == S4_UPLOAD || step == S5_WAIT_REPLY || step == S6_SPEAK;
+  bool toQA = next == S4_UPLOAD || next == S5_WAIT_REPLY || next == S6_SPEAK;
+  if (inQA && !toQA) {                                       // 離開問答：不再接收這輪的訊息、停止播放
+    ws_cancel();
+    spk_stop();
+  }
   if (next != step) Con.printf("%s -> %s\n", kStepName[step], kStepName[next]);
   step = next;
   stepTimer.stop(); faceTimer.stop();
@@ -188,26 +216,36 @@ static bool transition(const Event &e, step_t &next) {
       if (ev == EV_TIMEOUT)   { next = S1_IDLE; return true; }
       break;
     case S4_UPLOAD:
+      if (ev == EV_WAKE)      { next = S2_LISTEN; return true; }    // 想重講：放棄這輪，直接重新聆聽
       if (ev == EV_UPLOAD_DONE) { next = S5_WAIT_REPLY; return true; }
-      if (ev == EV_WIFI_DOWN)   { next = S7_OFFLINE; return true; }
+      if (ev == EV_TIMEOUT || ev == EV_WIFI_DOWN) { next = S7_OFFLINE; return true; }
       break;
     case S5_WAIT_REPLY:
+      if (ev == EV_WAKE)      { next = S2_LISTEN; return true; }
       if (ev == EV_REPLY_OK)  { next = S6_SPEAK; return true; }
       if (ev == EV_NOSPEECH)  { lastCmd = CMD_CONFUSED; next = S3_LOCAL_ACT; return true; }
       if (ev == EV_TIMEOUT || ev == EV_WIFI_DOWN) { next = S7_OFFLINE; return true; }
       break;
     case S6_SPEAK:
-      if (ev == EV_TTS_END)   { next = S1_IDLE; return true; }
+      if (ev == EV_TTS_END)   { next = convo ? S2_LISTEN : S1_IDLE; return true; }   // 講完接著聽下一句
+      if (ev == EV_WAKE)      { next = S2_LISTEN; return true; }    // 打斷說話，直接重新聆聽
+      if (ev == EV_WIFI_DOWN) { next = S7_OFFLINE; return true; }
       break;
     case S3_LOCAL_ACT:
-      if (ev == EV_DONE)      { next = S1_IDLE; return true; }
+      if (ev == EV_DONE) {                                  // 對話中 → 接著聽下一句；睡覺、歡呼不接
+        next = (convo && lastCmd != CMD_SLEEP && lastCmd != CMD_REJOICE) ? S2_LISTEN : S1_IDLE;
+        return true;
+      }
+      if (ev == EV_WAKE)      { next = S2_LISTEN; return true; }    // 表情演完前就可以下一句，不用等
       break;
     case S7_OFFLINE:
       if (ev == EV_DONE)      { next = S1_IDLE; return true; }
+      if (ev == EV_WAKE)      { next = S2_LISTEN; return true; }    // 離線也能用本機指令
       if (ev == EV_WIFI_UP)   { lastCmd = CMD_REJOICE; next = S3_LOCAL_ACT; return true; }
       break;
     case S8_TOUCH:
       if (ev == EV_DONE)      { next = S1_IDLE; return true; }
+      if (ev == EV_WAKE)      { next = S2_LISTEN; return true; }
       if (ev == EV_TOUCH && !touchAnnoyed) { next = S8_TOUCH; return true; }   // 連續摸頭：重新進入以累計次數
       break;
   }
