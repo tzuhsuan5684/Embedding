@@ -58,6 +58,7 @@ static std::atomic<uint32_t> spkGen{0};     // 每次停止 +1；比這個舊的
 struct SpkCmd { Sound snd; uint32_t gen; };
 static std::atomic<bool> spkAmpOn{false};
 static std::atomic<float> spkGain{0};
+static std::atomic<bool> spkMuted{true};    // 音量 0：完全不播（功放也不開，免得有底噪、白白暫停語音辨識）
 static uint32_t spkLastMs = 0;               // 最後一次送出聲音的時間（只在播放任務裡用）
 
 static void spkAmp(bool on) {
@@ -118,6 +119,7 @@ static void spkTask(void *) {
 static void spk_set_volume(int v) {
   v = constrain(v, 0, 10);
   spkGain = kSpkMaxGain * (v / 10.0f) * (v / 10.0f);    // 平方：聽起來比較線性
+  spkMuted = v == 0;
 }
 
 static void spk_stop() {
@@ -129,6 +131,7 @@ static void spk_stop() {
 static void spk_play(Sound s) {
   if (!spkCmdQ || s >= SND_COUNT) return;
   spk_stop();
+  if (spkMuted) return;
   SpkCmd c = {s, spkGen};
   xQueueSend(spkCmdQ, &c, 0);
 }
@@ -136,6 +139,7 @@ static void spk_play(Sound s) {
 // 串流 PCM（16 kHz, int16, 單聲道）；回傳實際送進去的取樣數
 static size_t spk_play_pcm(const int16_t *s, size_t n, TickType_t wait) {
   if (!spkStream) return 0;
+  if (spkMuted) return n;                                // 靜音：直接丟掉（當作已播）
   return xStreamBufferSend(spkStream, s, n * sizeof(int16_t), wait) / sizeof(int16_t);
 }
 

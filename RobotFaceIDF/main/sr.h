@@ -7,7 +7,8 @@
 // 結果透過 callback 回報（在 sr 任務裡呼叫），session = 產生結果的那次聆聽編號：
 //   sr_on_wake()              聽到喚醒詞
 //   sr_on_hit(cmd, session)   命中本機指令（cmd 見 commands.h）
-//   sr_on_miss(session)       有人說話但沒命中任何指令（→ 上傳筆電）
+//   sr_on_miss(session)       有人說話但沒命中任何指令（→ 上傳筆電）；說完後安靜 0.9 秒就回報，不等滿 5.5 秒
+// 聆聽期間的聲音會錄進 PSRAM（sr_recording()），沒命中指令時由 ws.h 上傳給筆電。
 // 完全沒人說話的情況不回報，由 S2 的 6 秒計時器處理（EV_TIMEOUT）。
 // 喇叭出聲時（spk_active）暫停辨識，避免機器人聽到自己的聲音而誤觸發。
 #pragma once
@@ -56,9 +57,16 @@ static const int kSrWakeId    = 99;          // 喚醒詞在 MultiNet 裡的編�
 static const int kSrTimeoutMs = 5500;        // MultiNet 自己的逾時（略小於 S2 的 6 秒）
 static const int kSrMicShift  = 14;          // INMP441 24-bit 左對齊 32-bit → 16-bit 的位移（越小越大聲）
 static const int kSrVadRms    = 350;         // 判定「有人說話」的 RMS 門檻
+static const int kSrEndSilenceMs = 900;      // 說完話後安靜多久就算講完（不必等 MultiNet 5.5 秒逾時）
+static const int kSrRecMaxSamples = 16000 * 8;   // 錄音上限 8 秒（PSRAM，256 KB）
 
 static i2s_chan_handle_t srRx;
 static std::atomic<uint32_t> srWant{0};      // 目前要辨識的聆聽編號；0 = 待機模式（只聽喚醒詞）
+
+// 錄音：每次聆聽重新開始，存到這次聆聽結束為止；沒命中指令時上傳這段給筆電
+static int16_t *srRec = nullptr;
+static std::atomic<size_t> srRecLen{0};
+static void sr_recording(const int16_t **pcm, size_t *n) { *pcm = srRec; *n = srRec ? (size_t)srRecLen : 0; }
 
 static uint32_t sr_start() {
   static uint32_t seq = 0;
@@ -94,13 +102,13 @@ static void srFail(const char *why) {
 static bool srReadChunk(int32_t *raw, int16_t *pcm, int n, int &rms) {
   size_t got = 0, need = n * sizeof(int32_t);
   if (i2s_channel_read(srRx, raw, need, &got, 200) != ESP_OK || got < need) return false;
-  double sum = 0;
+  uint64_t sum = 0;                                  // 整數累加：S3 的 FPU 只有單精度，double 是軟體模擬
   for (int i = 0; i < n; i++) {
     int32_t v = raw[i] >> kSrMicShift;
     if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
-    pcm[i] = (int16_t)v; sum += (double)v * v;
+    pcm[i] = (int16_t)v; sum += (uint32_t)(v * v);
   }
-  rms = (int)sqrt(sum / n);
+  rms = (int)sqrtf((float)(sum / n));
   return true;
 }
 
@@ -127,21 +135,46 @@ static void srTask(void *) {
   int16_t *pcm = (int16_t *)heap_caps_malloc(chunk * sizeof(int16_t), MALLOC_CAP_INTERNAL);
   int32_t *raw = (int32_t *)heap_caps_malloc(chunk * sizeof(int32_t), MALLOC_CAP_INTERNAL);
   if (!pcm || !raw) srFail("記憶體不足");
+  srRec = (int16_t *)heap_caps_malloc(kSrRecMaxSamples * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+  if (!srRec) Con.println("SR: 錄音緩衝配置失敗（問答功能無法上傳）");
 
+  const int chunkMs = chunk * 1000 / 16000;
   uint32_t session = UINT32_MAX;                       // 目前模式：0 = 待機，其他 = 聆聽編號；初值強制第一次 clean
   bool heardSpeech = false, muted = false;
-  int loud = 0, rms;
+  int loud = 0, quietMs = 0, rms;
   for (;;) {
     uint32_t want = srWant;
-    if (want != session) { session = want; mn->clean(md); heardSpeech = false; loud = 0; }
+    if (want != session) {
+      session = want; mn->clean(md); heardSpeech = false; loud = 0; quietMs = 0;
+      if (session) srRecLen = 0;                       // 新的聆聽：重新錄音
+    }
 
     if (!srReadChunk(raw, pcm, chunk, rms)) continue;
     if (spk_active()) { muted = true; continue; }       // 喇叭出聲中：丟掉這段，免得聽到自己的聲音
-    if (muted) { muted = false; mn->clean(md); heardSpeech = false; loud = 0; }
-    if (rms > kSrVadRms) { if (++loud >= 3) heardSpeech = true; } else loud = 0;   // 連續 3 塊(~0.1 s)夠大聲才算說話
+    if (muted) { muted = false; mn->clean(md); heardSpeech = false; loud = 0; quietMs = 0; }
+    if (rms > kSrVadRms) { quietMs = 0; if (++loud >= 3) heardSpeech = true; }   // 連續 3 塊(~0.1 s)夠大聲才算說話
+    else { loud = 0; quietMs += chunkMs; }
+
+    if (session && srRec) {                            // 聆聽中：錄音
+      size_t len = srRecLen, n = min((size_t)chunk, kSrRecMaxSamples - len);
+      memcpy(srRec + len, pcm, n * sizeof(int16_t));
+      srRecLen = len + n;
+    }
 
     esp_mn_state_t st = mn->detect(md, pcm);
     if (srWant != session) continue;                   // 辨識期間模式已改變，丟棄結果
+
+    // 聆聽中：說過話、而且已經安靜一段時間 → 當作講完了，沒命中指令就上傳
+    if (session && st != ESP_MN_STATE_DETECTED && heardSpeech && quietMs >= kSrEndSilenceMs) {
+      if (srWant.compare_exchange_strong(want, 0)) {
+        // 錄音尾巴那段安靜不用上傳（筆電也少算一段），留 0.25 秒緩衝
+        size_t tail = (size_t)(quietMs - 250) * 16, len = srRecLen;
+        srRecLen = len > tail ? len - tail : len;
+        Con.printf("SR: 講完了（%.1f 秒），沒命中指令\n", srRecLen / 16000.0f);
+        sr_on_miss(session);
+      }
+      continue;
+    }
 
     if (st == ESP_MN_STATE_DETECTED) {
       esp_mn_results_t *r = mn->get_results(md);
