@@ -1,8 +1,17 @@
 // lcd.h - GC9A01 螢幕 + CST816S 觸控驅動（沿用 RoundLCDTest 已驗證的初始化：BGR、反色開、觸控 X 鏡像）
+//
+// 螢幕走 ESP-IDF spi_master + DMA：畫面切成一條條「帶狀」(band)，兩塊內部 RAM 緩衝輪流用，
+// 一塊在 DMA 傳輸時 CPU 同時畫下一塊，傳輸和繪圖重疊。
+//   lcdBeginRows(x, y0, w, h)  設定這一幀要更新的區域（會先等上一幀傳完）
+//   lcdBandBuf()               取得一塊可以寫的帶狀緩衝（LCD_BAND_ROWS 列 x LCD_BAND_W 欄）
+//   lcdPushBand(h)             把剛寫好的 h 列丟給 DMA（不等傳完）
 #pragma once
 #include <Arduino.h>
-#include <SPI.h>
 #include <Wire.h>
+#include "driver/spi_master.h"
+#include "driver/gpio.h"
+#include "esp_heap_caps.h"
+#include "dualserial.h"
 
 #define PIN_SCLK 12
 #define PIN_MOSI 11
@@ -16,26 +25,69 @@
 #define PIN_TP_RST 8
 #define CST816_ADDR 0x15
 
-static SPIClass &spi = SPI;
-static const SPISettings spiCfg(40000000, MSBFIRST, SPI_MODE0);
+// SPI 時脈。10/11/12 腳是 FSPI 的 IOMUX 腳位，可以跑 80 MHz；畫面出現雜點/花屏就改回 40000000
+#ifndef LCD_SPI_HZ
+#define LCD_SPI_HZ 80000000
+#endif
+#define LCD_BAND_W    208          // 帶狀緩衝寬度（= FACE_RW）
+#define LCD_BAND_ROWS 16           // 每塊帶狀緩衝的列數
 
-static inline void csLow()  { digitalWrite(PIN_CS, LOW); }
-static inline void csHigh() { digitalWrite(PIN_CS, HIGH); }
+static spi_device_handle_t lcdDev;
+static uint16_t *lcdBuf[2];
+static spi_transaction_t lcdTrans[2];
+static int lcdInFlight = 0, lcdNext = 0;
 
-static void lcdCmd(uint8_t c) { digitalWrite(PIN_DC, LOW); csLow(); spi.transfer(c); csHigh(); }
-static void lcdData(uint8_t d) { digitalWrite(PIN_DC, HIGH); csLow(); spi.transfer(d); csHigh(); }
-static void lcdCmdData(uint8_t c, std::initializer_list<uint8_t> d) { lcdCmd(c); for (uint8_t v : d) lcdData(v); }
+// 每筆傳輸開始前由 SPI 中斷呼叫：設定 D/C 腳（user = 0 指令 / 1 資料）
+static void IRAM_ATTR lcdPreCb(spi_transaction_t *t) { gpio_set_level((gpio_num_t)PIN_DC, (int)(intptr_t)t->user); }
+
+static void lcdWaitAll() {
+  while (lcdInFlight) {
+    spi_transaction_t *r;
+    spi_device_get_trans_result(lcdDev, &r, portMAX_DELAY);
+    lcdInFlight--;
+  }
+}
+
+static void lcdXfer(bool data, const uint8_t *p, int n) {
+  if (!n) return;
+  spi_transaction_t t = {};
+  t.length = n * 8;
+  t.user = (void *)(intptr_t)data;
+  if (n <= 4) { t.flags = SPI_TRANS_USE_TXDATA; memcpy(t.tx_data, p, n); }
+  else t.tx_buffer = p;
+  spi_device_polling_transmit(lcdDev, &t);
+}
+static void lcdCmd(uint8_t c) { lcdXfer(false, &c, 1); }
+static void lcdCmdData(uint8_t c, std::initializer_list<uint8_t> d) {
+  lcdCmd(c);
+  uint8_t b[16]; int n = 0;
+  for (uint8_t v : d) b[n++] = v;
+  lcdXfer(true, b, n);
+}
 
 static void lcdInit() {
-  pinMode(PIN_CS, OUTPUT); pinMode(PIN_DC, OUTPUT);
-  pinMode(PIN_RST, OUTPUT); pinMode(PIN_BL, OUTPUT);
-  csHigh();
+  pinMode(PIN_DC, OUTPUT); pinMode(PIN_RST, OUTPUT); pinMode(PIN_BL, OUTPUT);
   digitalWrite(PIN_RST, HIGH); delay(10);
   digitalWrite(PIN_RST, LOW);  delay(20);
   digitalWrite(PIN_RST, HIGH); delay(120);
 
-  spi.begin(PIN_SCLK, -1, PIN_MOSI, PIN_CS);
-  spi.beginTransaction(spiCfg);
+  const size_t bandBytes = (size_t)LCD_BAND_W * LCD_BAND_ROWS * 2;
+  spi_bus_config_t bus = {};
+  bus.mosi_io_num = PIN_MOSI; bus.miso_io_num = -1; bus.sclk_io_num = PIN_SCLK;
+  bus.quadwp_io_num = -1; bus.quadhd_io_num = -1;
+  bus.max_transfer_sz = bandBytes;
+  ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
+  spi_device_interface_config_t dev = {};
+  dev.clock_speed_hz = LCD_SPI_HZ;
+  dev.mode = 0;
+  dev.spics_io_num = PIN_CS;
+  dev.queue_size = 2;
+  dev.pre_cb = lcdPreCb;
+  ESP_ERROR_CHECK(spi_bus_add_device(SPI2_HOST, &dev, &lcdDev));
+  for (int i = 0; i < 2; i++) {
+    lcdBuf[i] = (uint16_t *)heap_caps_malloc(bandBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!lcdBuf[i]) { Con.println("LCD band buffer alloc failed"); while (1) delay(1000); }
+  }
 
   lcdCmd(0xEF);
   lcdCmdData(0xEB, {0x14});
@@ -76,35 +128,45 @@ static void lcdInit() {
 }
 
 static void lcdSetWindow(int x0, int y0, int x1, int y1) {
+  lcdWaitAll();                       // 輪詢式傳輸前，排隊中的 DMA 要先做完
   lcdCmdData(0x2A, {(uint8_t)(x0 >> 8), (uint8_t)x0, (uint8_t)(x1 >> 8), (uint8_t)x1});
   lcdCmdData(0x2B, {(uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1});
   lcdCmd(0x2C);
 }
 
-// 推一塊 RGB565（高位元組在前）到螢幕
-static void lcdPush(int x, int y, int w, int h, const uint16_t *px) {
-  lcdSetWindow(x, y, x + w - 1, y + h - 1);
-  digitalWrite(PIN_DC, HIGH);
-  csLow();
-  const uint8_t *p = (const uint8_t *)px;
-  uint32_t total = (uint32_t)w * h * 2;
-  while (total) {
-    uint32_t n = total > 4096 ? 4096 : total;
-    spi.writeBytes(p, n);
-    p += n; total -= n;
+// 這一幀要更新的區域：寬 w（<= LCD_BAND_W）、從 y0 開始 h 列；之後依序 lcdBandBuf / lcdPushBand
+static void lcdBeginRows(int x, int y0, int w, int h) { lcdSetWindow(x, y0, x + w - 1, y0 + h - 1); }
+
+static uint16_t *lcdBandBuf() {
+  if (lcdInFlight == 2) {             // 兩塊都在傳：等最舊的那塊（就是 lcdNext）傳完
+    spi_transaction_t *r;
+    spi_device_get_trans_result(lcdDev, &r, portMAX_DELAY);
+    lcdInFlight--;
   }
-  csHigh();
+  return lcdBuf[lcdNext];
+}
+
+static void lcdPushBand(int rows, int w = LCD_BAND_W) {
+  spi_transaction_t &t = lcdTrans[lcdNext];
+  t = {};
+  t.length = (size_t)w * rows * 16;
+  t.tx_buffer = lcdBuf[lcdNext];
+  t.user = (void *)1;
+  spi_device_queue_trans(lcdDev, &t, portMAX_DELAY);
+  lcdInFlight++;
+  lcdNext ^= 1;
 }
 
 static void lcdFill(uint16_t c) {
-  static uint16_t line[240];
   uint16_t s = (c >> 8) | (c << 8);
-  for (int i = 0; i < 240; i++) line[i] = s;
-  lcdSetWindow(0, 0, 239, 239);
-  digitalWrite(PIN_DC, HIGH);
-  csLow();
-  for (int y = 0; y < 240; y++) spi.writeBytes((const uint8_t *)line, 480);
-  csHigh();
+  lcdBeginRows(0, 0, 240, 240);
+  const int rows = LCD_BAND_W * LCD_BAND_ROWS / 240;   // 每塊緩衝可放幾列 240 寬的像素
+  for (int y = 0; y < 240; y += rows) {
+    uint16_t *b = lcdBandBuf();
+    for (int i = 0; i < 240 * rows; i++) b[i] = s;
+    lcdPushBand(min(rows, 240 - y), 240);
+  }
+  lcdWaitAll();
 }
 
 // ---------- 觸控 ----------

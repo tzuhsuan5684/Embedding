@@ -7,9 +7,10 @@
 //   * 表情只靠 寬/高/傾斜/視角 組合；所有參數用彈簧追目標，切換時有 Q 彈過衝。
 //
 // 用法：
-//   FaceEngine face; face.begin(buf);   // buf 大小 FACE_RW*FACE_RH 個 uint16_t
+//   FaceEngine face; face.begin();
 //   face.set(FACE_HAPPY);               // 切表情
-//   face.update(dt); face.render();     // 每幀呼叫，再把 buf 推到螢幕 (FACE_RX0, FACE_RY0)
+//   face.update(dt); face.prepare();    // 每幀呼叫一次；rowLo()~rowHi() = 這幀有東西的列
+//   face.raster(band, by0, rows);       // 再對每條帶狀緩衝（寬 FACE_RW、已清黑）畫一次
 #pragma once
 #include <math.h>
 #include <stdint.h>
@@ -27,8 +28,7 @@ enum Face { FACE_IDLE, FACE_LISTEN, FACE_THINK, FACE_SPEAK, FACE_HAPPY,
 
 class FaceEngine {
 public:
-  void begin(uint16_t *fb) {
-    fb_ = fb;
+  void begin() {
     seed_ = 0x1234567u;
     set(FACE_IDLE);
     for (int i = 0; i < PN; i++) { x_[i] = tgt_[i]; v_[i] = 0; }
@@ -107,8 +107,13 @@ public:
     }
   }
 
-  void render() {
-    memset(fb_, 0, (size_t)FACE_RW * FACE_RH * 2);
+  // 每幀先 prepare() 算好眼睛位置與這幀用到的列範圍，再對每一條帶狀緩衝呼叫 raster()。
+  void prepare() {
+    eyeN_ = 0;
+    dotsOn_ = false;
+    rowLo_ = FACE_RH; rowHi_ = -1;
+    uint16_t v = rgb565((uint8_t)col_[0], (uint8_t)col_[1], (uint8_t)col_[2]);
+    full_ = (v >> 8) | (v << 8);
 
     float blink = 0;
     if (blinkT_ >= 0 && canBlink_) blink = sinf(3.14159265f * blinkT_ / kBlinkDur);
@@ -145,19 +150,32 @@ public:
       float cx = 120 + o[0] * kR + g.dx, cy = 120 + o[1] * kR + g.dy;
       float w = x_[e ? PW1 : PW0] * wMul * g.w[e], hh = x_[e ? PH1 : PH0] * hMul * g.h[e];
       float tilt = x_[e ? PT1 : PT0] + (e == 0 ? tiltAdd + g.tilt : -(tiltAdd + g.tilt));
-      drawEye(cx, cy, w * kR * kEye, hh * kR * kEye, tilt * D2R, h[0], h[1], n[0], n[1]);
+      prepEye(cx, cy, w * kR * kEye, hh * kR * kEye, tilt * D2R, h[0], h[1], n[0], n[1]);
     }
 
     // 思考點點
     float dots = x_[PDOTS]; dots = dots < 0 ? 0 : (dots > 1 ? 1 : dots);
     if (dots > 0.02f) {
-      static const float dx[3] = {140, 162, 184}, dy[3] = {74, 64, 60}, dr[3] = {4.0f, 5.0f, 6.0f};
+      dotsOn_ = true;
       for (int i = 0; i < 3; i++) {
         float ph = sinf(time_ * 4.5f - i * 1.0f);
-        float amt = dots * (0.3f + 0.7f * (ph > 0 ? ph : 0));
-        drawDot(dx[i], dy[i], dr[i] * (0.7f + 0.3f * amt), amt);
+        dotAmt_[i] = dots * (0.3f + 0.7f * (ph > 0 ? ph : 0));
+        dotR_[i] = kDotR[i] * (0.7f + 0.3f * dotAmt_[i]);
       }
+      markRows((int)(kDotY[2] - 6 - 3) - FACE_RY0, (int)(kDotY[0] + 6 + 3) - FACE_RY0);
     }
+  }
+
+  // 這幀有畫東西的列（相對 FACE_RY0）；lo > hi = 全黑
+  int rowLo() const { return rowLo_; }
+  int rowHi() const { return rowHi_; }
+
+  // 畫進帶狀緩衝：buf 對應臉框的第 by0 ~ by0+rows-1 列（寬 FACE_RW，呼叫前要先清成黑色）
+  void raster(uint16_t *buf, int by0, int rows) {
+    fb_ = buf; bandY0_ = by0; bandRows_ = rows;
+    for (int i = 0; i < eyeN_; i++) drawEye(eyes_[i]);
+    if (dotsOn_)
+      for (int i = 0; i < 3; i++) drawDot(kDotX[i], kDotY[i], dotR_[i], dotAmt_[i]);
   }
 
 private:
@@ -283,40 +301,78 @@ private:
     return sqrtf(ox * ox + oy * oy) + m - r;
   }
 
+  static uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
+
+  // 帶狀緩衝（目前正在畫的那一條）
+  int bandY0_ = 0, bandRows_ = 0;
+  uint16_t full_ = 0xFFFF;                         // 目前眼睛顏色（不透明，已 byte-swap）
+
+  void markRows(int lo, int hi) {
+    if (lo < 0) lo = 0;
+    if (hi > FACE_RH - 1) hi = FACE_RH - 1;
+    if (lo > hi) return;
+    if (lo < rowLo_) rowLo_ = lo;
+    if (hi > rowHi_) rowHi_ = hi;
+  }
+
   inline void put(int sx, int sy, float a) {      // 以目前眼睛顏色 * 透明度 寫入像素（已 byte-swap 給 SPI）
-    int ix = sx - FACE_RX0, iy = sy - FACE_RY0;
-    if (ix < 0 || iy < 0 || ix >= FACE_RW || iy >= FACE_RH) return;
-    uint8_t r = (uint8_t)(col_[0] * a), g = (uint8_t)(col_[1] * a), b = (uint8_t)(col_[2] * a);
-    uint16_t v = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+    int ix = sx - FACE_RX0, iy = sy - FACE_RY0 - bandY0_;
+    if ((unsigned)ix >= (unsigned)FACE_RW || (unsigned)iy >= (unsigned)bandRows_) return;
+    uint16_t v = rgb565((uint8_t)(col_[0] * a), (uint8_t)(col_[1] * a), (uint8_t)(col_[2] * a));
     fb_[iy * FACE_RW + ix] = (v >> 8) | (v << 8);
   }
 
+  // 一隻眼睛這幀的幾何（prepare 算好，raster 每條帶狀緩衝重複使用）
+  struct EyeGeo { float cx, cy, Xx, Xy, Yx, Yy, inv, sdet, hw, hh, r; int x0, x1, y0, y1; };
+  EyeGeo eyes_[2];
+  int eyeN_ = 0;
+  int rowLo_ = FACE_RH, rowHi_ = -1;
+  bool dotsOn_ = false;
+  float dotAmt_[3] = {}, dotR_[3] = {};
+  static constexpr float kDotX[3] = {140, 162, 184}, kDotY[3] = {74, 64, 60}, kDotR[3] = {4.0f, 5.0f, 6.0f};
+
   // 球面上的一隻眼睛：膠囊先傾斜，再被球面切線座標 (ax,ay)=水平軸、(nx,ny)=垂直軸 變形（擠扁）
-  void drawEye(float cx, float cy, float w, float h, float tilt, float ax, float ay, float nx, float ny) {
+  void prepEye(float cx, float cy, float w, float h, float tilt, float ax, float ay, float nx, float ny) {
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     float ct = cosf(tilt), st = sinf(tilt);
-    float Xx = ax * ct + nx * st, Xy = ay * ct + ny * st;      // 膠囊局部 x 軸在螢幕上的方向
-    float Yx = -ax * st + nx * ct, Yy = -ay * st + ny * ct;    // 局部 y 軸
-    float det = Xx * Yy - Xy * Yx;
+    EyeGeo e;
+    e.cx = cx; e.cy = cy;
+    e.Xx = ax * ct + nx * st; e.Xy = ay * ct + ny * st;        // 膠囊局部 x 軸在螢幕上的方向
+    e.Yx = -ax * st + nx * ct; e.Yy = -ay * st + ny * ct;      // 局部 y 軸
+    float det = e.Xx * e.Yy - e.Xy * e.Yx;
     if (fabsf(det) < 0.02f) return;
-    float inv = 1.0f / det, sdet = sqrtf(fabsf(det));
-    float hw = w * 0.5f, hh = h * 0.5f, r = hw < hh ? hw : hh;
-    float R = (hw > hh ? hw : hh) + 3;
-    int y0 = (int)floorf(cy - R), y1 = (int)ceilf(cy + R);
-    int x0 = (int)floorf(cx - R), x1 = (int)ceilf(cx + R);
-    if (y0 < FACE_RY0) y0 = FACE_RY0;
-    if (y1 > FACE_RY0 + FACE_RH - 1) y1 = FACE_RY0 + FACE_RH - 1;
-    if (x0 < FACE_RX0) x0 = FACE_RX0;
-    if (x1 > FACE_RX0 + FACE_RW - 1) x1 = FACE_RX0 + FACE_RW - 1;
+    e.inv = 1.0f / det; e.sdet = sqrtf(fabsf(det));
+    e.hw = w * 0.5f; e.hh = h * 0.5f; e.r = e.hw < e.hh ? e.hw : e.hh;
+    // 精確外框：局部 (±hw, ±hh)（加上反鋸齒邊）映到螢幕 = u*X + v*Y
+    float m = 0.5f / e.sdet, ew = e.hw + m, eh = e.hh + m;
+    float Rx = fabsf(e.Xx) * ew + fabsf(e.Yx) * eh + 1, Ry = fabsf(e.Xy) * ew + fabsf(e.Yy) * eh + 1;
+    e.y0 = (int)floorf(cy - Ry); e.y1 = (int)ceilf(cy + Ry);
+    e.x0 = (int)floorf(cx - Rx); e.x1 = (int)ceilf(cx + Rx);
+    if (e.y0 < FACE_RY0) e.y0 = FACE_RY0;
+    if (e.y1 > FACE_RY0 + FACE_RH - 1) e.y1 = FACE_RY0 + FACE_RH - 1;
+    if (e.x0 < FACE_RX0) e.x0 = FACE_RX0;
+    if (e.x1 > FACE_RX0 + FACE_RW - 1) e.x1 = FACE_RX0 + FACE_RW - 1;
+    if (e.y0 > e.y1 || e.x0 > e.x1) return;
+    eyes_[eyeN_++] = e;
+    markRows(e.y0 - FACE_RY0, e.y1 - FACE_RY0);
+  }
+
+  void drawEye(const EyeGeo &e) {
+    int y0 = e.y0, y1 = e.y1;
+    int by0 = FACE_RY0 + bandY0_, by1 = by0 + bandRows_ - 1;   // 只畫落在這條帶狀緩衝的列
+    if (y0 < by0) y0 = by0;
+    if (y1 > by1) y1 = by1;
+    const float du = e.Yy * e.inv, dv = -e.Xy * e.inv;          // 往右一格，局部座標的增量
     for (int sy = y0; sy <= y1; sy++) {
-      float py = sy + 0.5f - cy;
-      for (int sx = x0; sx <= x1; sx++) {
-        float px = sx + 0.5f - cx;
-        float u = (Yy * px - Yx * py) * inv;                   // 反矩陣：螢幕 → 膠囊局部座標
-        float v = (-Xy * px + Xx * py) * inv;
-        float d = sdBox(u, v, hw, hh, r) * sdet;
-        if (d < 0.5f) { float al = 0.5f - d; put(sx, sy, al > 1 ? 1 : al); }
+      float py = sy + 0.5f - e.cy, px = e.x0 + 0.5f - e.cx;
+      float u = (e.Yy * px - e.Yx * py) * e.inv;                 // 反矩陣：螢幕 → 膠囊局部座標
+      float v = (-e.Xy * px + e.Xx * py) * e.inv;
+      uint16_t *row = fb_ + (sy - by0) * FACE_RW;
+      for (int sx = e.x0; sx <= e.x1; sx++, u += du, v += dv) {
+        float d = sdBox(u, v, e.hw, e.hh, e.r) * e.sdet;
+        if (d < -0.5f) row[sx - FACE_RX0] = full_;                         // 完全在裡面：不用算透明度
+        else if (d < 0.5f) put(sx, sy, 0.5f - d);
       }
     }
   }
