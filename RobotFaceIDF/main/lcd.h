@@ -127,6 +127,9 @@ static void lcdInit() {
   digitalWrite(PIN_BL, HIGH);
 }
 
+// 背光開關（關掉時螢幕內容還在，打開就恢復原畫面）
+static void lcdBacklight(bool on) { digitalWrite(PIN_BL, on ? HIGH : LOW); }
+
 static void lcdSetWindow(int x0, int y0, int x1, int y1) {
   lcdWaitAll();                       // 輪詢式傳輸前，排隊中的 DMA 要先做完
   lcdCmdData(0x2A, {(uint8_t)(x0 >> 8), (uint8_t)x0, (uint8_t)(x1 >> 8), (uint8_t)x1});

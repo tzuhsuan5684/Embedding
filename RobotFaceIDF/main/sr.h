@@ -36,7 +36,7 @@ void sr_on_miss(uint32_t session);
 // 拼音、不加聲調、空格分隔。可以放好幾種說法。
 // 建議 3~5 個音節、日常少講、不要和下面的指令太像（疊字最好，例如「皮卡皮卡」）。
 static const char *const kWakePhrases[] = {
-  "mi qi miao miao wu",         // 米奇妙妙屋
+  "mi qi mi qi",                // 咪奇咪奇（和角色名字一致）
 };
 
 // ───────── 本機指令 ─────────
@@ -51,6 +51,11 @@ static const struct { int id; const char *pinyin; } kSrCmds[] = {
   {CMD_SOFT,   "xiao yi dian sheng"},
   {CMD_QUIET,  "an jing"},
   {CMD_TIME,   "xian zai ji dian"},
+  {CMD_TIMER1, "ji shi yi fen zhong"},       // 其他長度（十秒、二十分鐘…）由筆電聽懂後送 timer 訊息
+  {CMD_TIMER3, "ji shi san fen zhong"},
+  {CMD_TIMER5, "ji shi wu fen zhong"},
+  {CMD_TIMER_STOP, "qu xiao ji shi"},
+  {CMD_TIMER_STOP, "ting zhi ji shi"},
 };
 
 static const int kSrWakeId    = 99;          // 喚醒詞在 MultiNet 裡的編號（不能和指令編號重複）
@@ -58,6 +63,7 @@ static const int kSrTimeoutMs = 5500;        // MultiNet 自己的逾時（略�
 static const int kSrMicShift  = 14;          // INMP441 24-bit 左對齊 32-bit → 16-bit 的位移（越小越大聲）
 static const int kSrVadRms    = 350;         // 判定「有人說話」的 RMS 門檻
 static const int kSrEndSilenceMs = 900;      // 說完話後安靜多久就算講完（不必等 MultiNet 5.5 秒逾時）
+static const int kSrSpkGuardMs   = 350;      // 喇叭停了以後再丟掉這麼久的麥克風聲音（擋自己說話的尾巴 / 回音）
 static const int kSrRecMaxSamples = 16000 * 8;   // 錄音上限 8 秒（PSRAM，256 KB）
 
 static i2s_chan_handle_t srRx;
@@ -141,6 +147,7 @@ static void srTask(void *) {
   const int chunkMs = chunk * 1000 / 16000;
   uint32_t session = UINT32_MAX;                       // 目前模式：0 = 待機，其他 = 聆聽編號；初值強制第一次 clean
   bool heardSpeech = false, muted = false;
+  int guardMs = 0;
   int loud = 0, quietMs = 0, rms;
   for (;;) {
     uint32_t want = srWant;
@@ -150,8 +157,13 @@ static void srTask(void *) {
     }
 
     if (!srReadChunk(raw, pcm, chunk, rms)) continue;
-    if (spk_active()) { muted = true; continue; }       // 喇叭出聲中：丟掉這段，免得聽到自己的聲音
-    if (muted) { muted = false; mn->clean(md); heardSpeech = false; loud = 0; quietMs = 0; }
+    if (spk_active()) { muted = true; guardMs = kSrSpkGuardMs; continue; }   // 喇叭出聲中：丟掉這段，免得聽到自己的聲音
+    if (guardMs > 0) { guardMs -= chunkMs; continue; }  // 喇叭剛停：麥克風緩衝裡還有回音，再丟一小段
+    if (muted) {
+      muted = false; mn->clean(md); loud = 0; quietMs = 0;
+      if (!heardSpeech && session) srRecLen = 0;       // 還沒開口：喇叭前錄到的也不要
+      heardSpeech = false;
+    }
     if (rms > kSrVadRms) { quietMs = 0; if (++loud >= 3) heardSpeech = true; }   // 連續 3 塊(~0.1 s)夠大聲才算說話
     else { loud = 0; quietMs += chunkMs; }
 

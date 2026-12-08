@@ -45,6 +45,20 @@ static void net_begin() {
     return;
   }
   netMode = WIFI_KEEP_ON ? NET_LIVE : NET_TIME_ONLY;
+  // 除錯：印出斷線原因（同一原因 5 秒內只印一次）與拿到的 IP
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+    static uint8_t lastReason = 0;
+    static uint32_t lastAt = 0;
+    uint8_t r = info.wifi_sta_disconnected.reason;
+    if (r != lastReason || millis() - lastAt > 5000) {
+      Con.printf("WiFi 斷線，原因 %u（%s）\n", r, WiFi.disconnectReasonName((wifi_err_reason_t)r));
+      lastReason = r;
+      lastAt = millis();
+    }
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) {
+    Con.printf("WiFi 取得 IP %s\n", WiFi.localIP().toString().c_str());
+  }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASS);

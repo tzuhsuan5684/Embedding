@@ -5,6 +5,7 @@
 //   spk_stop()               停止並清空
 //   spk_set_volume(0~10)     音量（軟體增益）
 //   spk_active()             正在出聲（含尾音）；語音辨識用來避免聽到自己的聲音
+//   spk_level()              目前播放的音量 0~1（音量增益前的 RMS），給嘴型用
 //
 // 不播放時把功放的 SD 腳拉低（靜音 + 省電，也減少底噪）。
 #pragma once
@@ -23,10 +24,11 @@ static const int      kSpkRate     = 16000;
 static const float    kSpkMaxGain  = 0.5f;     // 音量 10 時的最大振幅比例；調太大，USB 供電可能掉壓讓板子重開
 static const uint32_t kSpkTailMs   = 150;      // 最後一個聲音後多久關功放（也是「還在出聲」的判定時間）
 static const size_t   kSpkStreamSz = 64 * 1024; // PCM 串流緩衝（約 2 秒，放 PSRAM）
+static const float    kSpkToneAmp  = 8000;     // 提示音振幅（RMS 約 -15 dBFS，和伺服器正規化後的 TTS 語音 -14 dBFS 差不多大聲）
 
 // ───────── 內建提示音：音符 {頻率 Hz, 長度 ms}，頻率 0 = 休止 ─────────
 enum Sound { SND_BOOT, SND_WAKE, SND_OK, SND_HAPPY, SND_ANGRY, SND_SLEEP, SND_SURPRISE,
-             SND_CONFUSED, SND_GIGGLE, SND_OFFLINE, SND_VOLUME, SND_COUNT };
+             SND_CONFUSED, SND_GIGGLE, SND_OFFLINE, SND_VOLUME, SND_ALARM, SND_COUNT };
 struct Note { uint16_t hz, ms; };
 
 static const Note kSndBoot[]     = {{523, 90}, {659, 90}, {784, 160}};                         // 開機：Do Mi Sol
@@ -40,15 +42,17 @@ static const Note kSndConfused[] = {{700, 120}, {0, 30}, {620, 90}, {880, 160}};
 static const Note kSndGiggle[]   = {{1200, 45}, {0, 25}, {1450, 45}, {0, 25}, {1700, 45}, {0, 25}, {2000, 70}};  // 摸頭笑聲
 static const Note kSndOffline[]  = {{660, 150}, {0, 40}, {440, 280}};                          // 離線：下降兩聲
 static const Note kSndVolume[]   = {{1000, 120}};                                              // 音量試聽
+static const Note kSndAlarm[]    = {{1568, 110}, {0, 60}, {1568, 110}, {0, 60}, {1568, 110}, {0, 300},
+                                    {1568, 110}, {0, 60}, {1568, 110}, {0, 60}, {2093, 260}};  // 計時到：嗶嗶嗶 嗶嗶嗶～
 
 #define SND(a) {a, sizeof(a) / sizeof(a[0])}
 static const struct { const Note *n; int count; } kSounds[SND_COUNT] = {
   SND(kSndBoot), SND(kSndWake), SND(kSndOk), SND(kSndHappy), SND(kSndAngry), SND(kSndSleep),
-  SND(kSndSurprise), SND(kSndConfused), SND(kSndGiggle), SND(kSndOffline), SND(kSndVolume),
+  SND(kSndSurprise), SND(kSndConfused), SND(kSndGiggle), SND(kSndOffline), SND(kSndVolume), SND(kSndAlarm),
 };
 #undef SND
 static const char *const kSoundName[SND_COUNT] = {"開機", "聆聽", "收到", "開心", "生氣", "睡覺", "驚訝",
-                                                  "困惑", "笑聲", "離線", "音量"};
+                                                  "困惑", "笑聲", "離線", "音量", "計時到"};
 
 // ───────── 狀態 ─────────
 static i2s_chan_handle_t spkTx;
@@ -59,6 +63,7 @@ struct SpkCmd { Sound snd; uint32_t gen; };
 static std::atomic<bool> spkAmpOn{false};
 static std::atomic<float> spkGain{0};
 static std::atomic<bool> spkMuted{true};    // 音量 0：完全不播（功放也不開，免得有底噪、白白暫停語音辨識）
+static std::atomic<float> spkLevel{0};     // 最近一段（約 16 ms）播放的 RMS，0~1，不受音量影響
 static uint32_t spkLastMs = 0;               // 最後一次送出聲音的時間（只在播放任務裡用）
 
 static void spkAmp(bool on) {
@@ -69,8 +74,9 @@ static void spkAmp(bool on) {
 // 套音量後送進 I2S（會依取樣率阻塞，等於即時播放）
 static void spkWrite(int16_t *s, int n) {
   if (!spkAmpOn) { spkAmp(true); delay(2); }           // 功放開機約 1 ms
-  float g = spkGain;
-  for (int i = 0; i < n; i++) s[i] = (int16_t)(s[i] * g);
+  float g = spkGain, acc = 0;
+  for (int i = 0; i < n; i++) { acc += (float)s[i] * s[i]; s[i] = (int16_t)(s[i] * g); }
+  spkLevel = n ? sqrtf(acc / n) / 32768.0f : 0;
   size_t w;
   i2s_channel_write(spkTx, s, n * sizeof(int16_t), &w, portMAX_DELAY);
   spkLastMs = millis();
@@ -91,7 +97,7 @@ static void spkSynth(const SpkCmd &c) {
       for (int j = 0; j < n; j++) {
         int t = i + j;
         float env = min(1.0f, min(t, total - 1 - t) / (float)fade);
-        buf[j] = nt.hz ? (int16_t)(sinf(ph) * env * 26000) : 0;
+        buf[j] = nt.hz ? (int16_t)(sinf(ph) * env * kSpkToneAmp) : 0;
         ph += dph; if (ph > 2 * PI) ph -= 2 * PI;
       }
       spkWrite(buf, n);
@@ -111,6 +117,7 @@ static void spkTask(void *) {
     if (xQueueReceive(spkCmdQ, &c, 0) == pdTRUE) { if (c.gen == spkGen) spkSynth(c); continue; }
     size_t got = xStreamBufferReceive(spkStream, buf, sizeof(buf), pdMS_TO_TICKS(20));
     if (got >= sizeof(int16_t)) { spkWrite(buf, got / sizeof(int16_t)); continue; }
+    spkLevel = 0;
     if (spkAmpOn && millis() - spkLastMs > kSpkTailMs) spkAmp(false);
   }
 }
@@ -142,6 +149,9 @@ static size_t spk_play_pcm(const int16_t *s, size_t n, TickType_t wait) {
   if (spkMuted) return n;                                // 靜音：直接丟掉（當作已播）
   return xStreamBufferSend(spkStream, s, n * sizeof(int16_t), wait) / sizeof(int16_t);
 }
+
+static float spk_level() { return spkLevel; }
+static bool spk_muted() { return spkMuted; }
 
 static bool spk_active() {
   return spkAmpOn || (spkCmdQ && uxQueueMessagesWaiting(spkCmdQ)) ||

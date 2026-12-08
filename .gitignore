@@ -32,3 +32,10 @@ __pycache__/
 .venv/
 venv/
 .env
+
+# 伺服器 --save-audio 存的錄音（可能錄到別人說話，不要 commit）
+server/recordings/
+# 機器人記住的使用者名字和喜好（個人資料，不要 commit）
+server/memory.json
+# 作息設定（起床時間、課表、吃藥提醒；個人資料，不要 commit）
+server/schedule.json

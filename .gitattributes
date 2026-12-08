@@ -1,0 +1,11 @@
+# Mac / Windows 共同開發：文字檔在 git 裡一律存 LF，checkout 時由 git 依系統轉換
+* text=auto
+
+# shell 腳本在 Mac 上執行，換成 CRLF 會壞掉
+*.sh text eol=lf
+
+# 二進位檔不轉換
+*.pdf binary
+*.bin binary
+*.png binary
+*.wav binary

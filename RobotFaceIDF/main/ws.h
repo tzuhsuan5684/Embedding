@@ -4,7 +4,12 @@
 //                  二進位音訊幀（16 kHz, 16-bit, 單聲道 PCM，錄好的這段話）
 //                  {"type":"listen_end","id":N}
 //                  {"type":"cancel","id":N}          （這輪不要了：逾時、離線…）
+//                  {"type":"text","text":"...","id":N}  不錄音，直接送文字（本機指令「現在幾點」請筆電念時間）
+//                  {"type":"announce_ok","id":A}      有空，可以開始主動提醒（回應 announce）
 //   筆電 → ESP32   {"type":"stt","text":"...","id":N}  語音轉文字；text 空白 = 沒聽到內容
+//                  {"type":"timer","seconds":N,"id":N}  開始計時（0 = 取消）→ EV_TIMER_SET
+//                  {"type":"announce","id":A}         筆電有提醒要講（起床、課表、吃藥）→ EV_ANNOUNCE；
+//                                                      待機時回 announce_ok，之後照一般回覆收 reply / 語音 / tts_end
 //                  {"type":"reply","text":"...","emotion":"happy","id":N}
 //                  二進位音訊幀（TTS 語音，同上格式）→ 喇叭
 //                  {"type":"tts_end","id":N}
@@ -33,6 +38,7 @@ static std::atomic<uint32_t> wsTurn{0};      // 目前這輪問答的編號（= 
 static std::atomic<bool> wsAudioOn{false};   // 收到 reply 之後才接受 TTS 語音
 static std::atomic<bool> wsTtsEnd{false};    // 收到 tts_end，等喇叭播完再送 EV_TTS_END
 static QueueHandle_t wsUpQ;                  // 要上傳的問答編號
+static char wsText[96];                      // 非空 = 這輪送文字而不是錄音
 
 static bool ws_enabled()   { return wsClient != nullptr; }
 static bool ws_connected() { return wsClient && esp_websocket_client_is_connected(wsClient); }
@@ -49,6 +55,11 @@ static void wsOnText(const char *s, int len) {
   if (!j) { Con.println("WS: 收到無法解析的 JSON"); return; }
   const char *type = cJSON_GetStringValue(cJSON_GetObjectItem(j, "type"));
   cJSON *idItem = cJSON_GetObjectItem(j, "id");
+  if (type && !strcmp(type, "announce") && cJSON_IsNumber(idItem)) {   // 主動提醒：還不屬於任何一輪，先交給狀態機決定
+    post(EV_ANNOUNCE, (int)idItem->valuedouble);
+    cJSON_Delete(j);
+    return;
+  }
   uint32_t turn = wsTurn;
   bool mine = turn && (!cJSON_IsNumber(idItem) || (uint32_t)idItem->valuedouble == turn);
   const char *text = cJSON_GetStringValue(cJSON_GetObjectItem(j, "text"));
@@ -65,6 +76,9 @@ static void wsOnText(const char *s, int len) {
     Con.printf("WS: 回覆 [%s]「%s」\n", reply.emotion, reply.text);
     wsAudioOn = true;
     post(EV_REPLY_OK);
+  } else if (!strcmp(type, "timer")) {
+    cJSON *sec = cJSON_GetObjectItem(j, "seconds");
+    if (cJSON_IsNumber(sec)) post(EV_TIMER_SET, (int)sec->valuedouble);
   } else if (!strcmp(type, "tts_end")) {
     wsAudioOn = false;
     wsTtsEnd = true;
@@ -117,6 +131,12 @@ static void wsEvent(void *, esp_event_base_t, int32_t id, void *data) {
 
 // ───────── 上傳錄音（獨立任務，不卡畫面）─────────
 static bool wsUpload(uint32_t turn) {
+  if (wsText[0]) {                                                // 送文字
+    char msg[160];
+    int len = snprintf(msg, sizeof(msg), "{\"type\":\"text\",\"id\":%lu,\"text\":\"%s\"}", (unsigned long)turn, wsText);
+    wsText[0] = 0;
+    return ws_connected() && esp_websocket_client_send_text(wsClient, msg, len, pdMS_TO_TICKS(2000)) >= 0;
+  }
   const int16_t *pcm; size_t n;
   sr_recording(&pcm, &n);
   if (!n || !wsSendJson("listen_start", turn)) return false;
@@ -171,6 +191,19 @@ static void ws_begin_turn(uint32_t turn) {
   wsAudioOn = false; wsTtsEnd = false;
   wsTurn = turn;
   xQueueSend(wsUpQ, &turn, 0);
+}
+
+// S4：開始一輪問答，但不上傳錄音，直接送一段文字給筆電（text 不能有引號、反斜線）
+static void ws_text_turn(uint32_t turn, const char *text) {
+  strlcpy(wsText, text, sizeof(wsText));
+  ws_begin_turn(turn);
+}
+
+// 接受筆電的主動提醒：把這則提醒當成一輪問答（之後的 reply / 語音 / tts_end 都用這個編號）
+static void ws_accept_announce(uint32_t id) {
+  wsAudioOn = false; wsTtsEnd = false;
+  wsTurn = id;
+  wsSendJson("announce_ok", id, 200);
 }
 
 // 離開問答（正常結束、逾時、離線）：之後收到這輪的訊息一律丟掉，也請伺服器停止

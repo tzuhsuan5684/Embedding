@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>咪奇的作息設定</title>
+<style>
+  :root {
+    --bg: #f6f3ee; --card: #ffffff; --ink: #2b2a28; --muted: #8a857c; --line: #e7e1d8;
+    --accent: #e8833a; --accent-soft: #fdebdc; --ok: #3c9a5f; --bad: #c8553d; --chip: #f1ece4;
+    --event: #e8833a; --event-soft: #fdebdc; --rem: #6b8fd6; --rem-soft: #e6edfa; --health: #4fa878; --health-soft: #e3f3e8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 -apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+  header { max-width: 900px; margin: 0 auto; padding: 24px 18px 6px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .face { width: 44px; height: 44px; border-radius: 50%; background: #1d1d1f; position: relative; flex: none; box-shadow: 0 0 0 3px #3d7bff; }
+  .face::before, .face::after { content: ""; position: absolute; top: 12px; width: 8px; height: 18px; border-radius: 4px; background: #fff; }
+  .face::before { left: 12px; } .face::after { right: 12px; }
+  h1 { font-size: 21px; margin: 0; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .pill { margin-left: auto; font-size: 13px; padding: 4px 12px; border-radius: 99px; background: var(--chip); color: var(--muted); }
+  .pill.on { background: #e3f3e8; color: var(--ok); }
+  main { max-width: 900px; margin: 0 auto; padding: 4px 18px 110px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin: 12px 0; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  h3 { font-size: 14px; margin: 16px 0 6px; color: var(--muted); font-weight: 600; }
+  .desc { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+
+  /* 今天 */
+  .timeline { list-style: none; margin: 8px 0 12px; padding: 0; }
+  .timeline li { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
+  .timeline .t { font-variant-numeric: tabular-nums; color: var(--muted); width: 48px; flex: none; }
+  .tag { font-size: 12px; padding: 1px 8px; border-radius: 99px; flex: none; }
+  .tag.event { background: var(--event-soft); color: var(--event); }
+  .tag.reminder { background: var(--rem-soft); color: var(--rem); }
+  .tag.interval { background: var(--health-soft); color: var(--health); }
+
+  /* 分頁 */
+  .tabs { display: flex; gap: 6px; overflow-x: auto; margin: 16px 0 0; padding-bottom: 2px; }
+  .tabs button { font: inherit; border: none; background: none; padding: 8px 14px; border-radius: 10px 10px 0 0; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  .tabs button.on { background: var(--card); color: var(--ink); font-weight: 600; border: 1px solid var(--line); border-bottom-color: var(--card); margin-bottom: -1px; }
+  .panel { margin-top: 0; border-top-left-radius: 0; }
+
+  /* 行事曆 */
+  .cal-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .cal-head b { font-size: 17px; min-width: 110px; text-align: center; }
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .cal .wd { text-align: center; font-size: 12px; color: var(--muted); padding: 2px 0; }
+  .cal .d { min-height: 74px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; cursor: pointer; background: #fff; overflow: hidden; }
+  .cal .d:hover { border-color: var(--accent); }
+  .cal .d.other { opacity: .35; }
+  .cal .d.today .n { background: var(--accent); color: #fff; border-radius: 99px; padding: 0 6px; }
+  .cal .d.sel { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .cal .n { font-size: 13px; font-weight: 600; }
+  .cal .ev { font-size: 11px; line-height: 1.35; margin-top: 2px; padding: 0 4px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cal .ev.once { background: var(--event); color: #fff; }
+  .cal .ev.weekly { background: var(--event-soft); color: var(--event); }
+  .cal .ev.reminder { background: var(--rem-soft); color: var(--rem); }
+  .cal .more { font-size: 11px; color: var(--muted); }
+  @media (max-width: 560px) { .cal .d { min-height: 52px; } .cal .ev { font-size: 10px; padding: 0 2px; } }
+  .day { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+  .ro { display: flex; gap: 8px; align-items: center; padding: 6px 0; color: var(--muted); font-size: 14px; flex-wrap: wrap; }
+  .ro b { color: var(--ink); font-weight: normal; }
+  .link { color: var(--accent); cursor: pointer; text-decoration: underline; font-size: 13px; }
+
+  /* 每一筆的卡片 */
+  .item { border: 1px solid var(--line); border-left: 4px solid var(--event); border-radius: 10px; padding: 10px 12px; margin: 8px 0; display: grid; gap: 8px; }
+  .item.reminder { border-left-color: var(--rem); }
+  .item.interval { border-left-color: var(--health); }
+  .item.off { opacity: .5; }
+  .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .line .lab { font-size: 13px; color: var(--muted); }
+  .grow { flex: 1 1 140px; }
+  input[type=text], input[type=time], input[type=date], select {
+    font: inherit; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); min-width: 0; }
+  input.place { flex: 0 1 140px; }
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+  .chips button { min-width: 28px; height: 28px; border-radius: 14px; border: none; background: var(--chip); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; padding: 0 9px; }
+  .chips.round button { width: 28px; padding: 0; }
+  .chips button.on { background: var(--accent); color: #fff; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { font: inherit; font-size: 13px; border: none; background: #fff; padding: 5px 10px; cursor: pointer; color: var(--muted); }
+  .seg button.on { background: var(--ink); color: #fff; }
+  .switch { position: relative; width: 38px; height: 22px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; background: #d6d0c6; border-radius: 22px; transition: .15s; cursor: pointer; }
+  .switch span::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; }
+  .switch input:checked + span { background: var(--ok); }
+  .switch input:checked + span::before { transform: translateX(16px); }
+  .actions { margin-left: auto; display: flex; gap: 4px; }
+  button.btn { font: inherit; font-size: 14px; border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button.btn:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; padding: 9px 22px; }
+  button.icon { border: none; background: none; color: var(--muted); cursor: pointer; font-size: 17px; padding: 2px 6px; }
+  button.icon:hover { color: var(--bad); }
+  .add { color: var(--accent); border-style: dashed; margin: 4px 6px 0 0; }
+  .empty { color: var(--muted); font-size: 13px; padding: 4px 0; }
+
+  /* 起床 */
+  .wake { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+  .wake label { display: flex; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+  .wake label.off { opacity: .45; }
+  .wake .top { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(246,243,238,.94); backdrop-filter: blur(6px); border-top: 1px solid var(--line); }
+  .bar div { max-width: 900px; margin: 0 auto; padding: 12px 18px; display: flex; align-items: center; gap: 12px; }
+  #dirty { color: var(--accent); font-size: 13px; }
+  #toast { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); background: #2b2a28; color: #fff; padding: 10px 16px; border-radius: 10px;
+           font-size: 14px; max-width: 90vw; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 9; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <div class="face"></div>
+  <div>
+    <h1>咪奇的作息設定</h1>
+    <div class="sub" id="now">讀取中…</div>
+  </div>
+  <span class="pill" id="conn">板子未連線</span>
+</header>
+
+<main>
+  <section>
+    <h2>今天</h2>
+    <ul class="timeline" id="today"></ul>
+    <button class="btn" data-preview="wake">▶ 試播早安</button>
+    <button class="btn" data-preview="agenda">▶ 試播今天行程</button>
+  </section>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="cal">📅 行事曆</button>
+    <button data-tab="weekly">🔁 每週固定</button>
+    <button data-tab="health">🌿 健康小提醒</button>
+    <button data-tab="me">⏰ 起床・個人</button>
+  </nav>
+
+  <section class="panel" id="tab-cal">
+    <p class="desc">只有某一天的事放這裡（考試、demo、看醫生）。點日期可以查看和新增；每週固定的事也會淡淡地顯示在日曆上。</p>
+    <div class="cal-head">
+      <button class="btn" id="prev">‹</button><b id="month"></b><button class="btn" id="next">›</button>
+      <button class="btn" id="gotoday">今天</button>
+    </div>
+    <div class="cal" id="cal"></div>
+    <div class="day" id="day"></div>
+  </section>
+
+  <section class="panel" id="tab-weekly">
+    <p class="desc">每週都會重複的事。行程可以各自設定要提前多久提醒；定時提醒會準時叫你。</p>
+    <h3>行程（上課、社團、打工…）</h3>
+    <div id="w-events"></div>
+    <button class="btn add" data-new="event">＋ 新增每週行程</button>
+    <h3>定時提醒（吃藥、喝水…）</h3>
+    <div id="w-reminders"></div>
+    <button class="btn add" data-new="reminder">＋ 新增定時提醒</button>
+  </section>
+
+  <section class="panel" id="tab-health">
+    <p class="desc">在設定的時段內，每隔一段時間提醒一次；每次說法都不太一樣。板子正在跟你講話時會自動略過這一次。</p>
+    <div id="intervals"></div>
+    <button class="btn add" data-new="interval">＋ 自訂健康小提醒</button>
+  </section>
+
+  <section class="panel" id="tab-me">
+    <h2>起床時間</h2>
+    <p class="desc">時間到會說早安，報日期、天氣、今天的行程和提醒數量。</p>
+    <div class="wake" id="wake"></div>
+    <h2 style="margin-top:18px">個人</h2>
+    <div class="line"><span class="lab">名字</span><input type="text" id="name" maxlength="6" placeholder="例如：小明" style="width:130px"></div>
+    <p class="desc" id="likes" style="margin:8px 0 0"></p>
+  </section>
+</main>
+
+<div class="bar"><div>
+  <button class="btn primary" id="save">儲存</button>
+  <span id="dirty"></span>
+</div></div>
+<div id="toast"></div>
+
+<script>
+const WD = "一二三四五六日";
+const LEADS = [[1440, "前一天"], [120, "2 小時"], [60, "1 小時"], [30, "30 分"], [15, "15 分"], [10, "10 分"], [5, "5 分"], [0, "準時"]];
+const EVERY = [15, 20, 30, 45, 60, 90, 120];
+const REM_CAT = [["medicine", "💊 吃藥"], ["water", "💧 喝水"], ["custom", "🔔 其他"]];
+let S = null, dirty = false, tab = localStorage.tab || "cal";
+let calMonth = new Date(); calMonth.setDate(1);
+let selDate = ymd(new Date());
+
+const $ = s => document.querySelector(s);
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "class") e.className = v;
+    else e[k] = v;
+  }
+  e.append(...kids.filter(k => k != null));
+  return e;
+}
+function ymd(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function wdOf(d) { return (d.getDay() + 6) % 7; }                 // 0 = 星期一
+function newId() { return Math.random().toString(36).slice(2, 10); }
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 4000); }
+function markDirty() { dirty = true; $("#dirty").textContent = "有變更還沒儲存"; }
+function changed() { markDirty(); render(); }
+
+const items = type => S.schedule.items.filter(i => i.type === type);
+const occurs = (it, d) => it.enabled && (it.repeat === "once" ? it.date === ymd(d) : it.days.includes(wdOf(d)));
+const byTime = (a, b) => a.time.localeCompare(b.time);
+
+// ───────── 小元件 ─────────
+function dayChips(it) {
+  return el("span", {class: "chips round"}, ...[...WD].map((w, i) => {
+    const b = el("button", {type: "button", textContent: w, title: "星期" + w, class: it.days.includes(i) ? "on" : "",
+      onclick() { const k = it.days.indexOf(i); k >= 0 ? it.days.splice(k, 1) : it.days.push(i); it.days.sort(); b.classList.toggle("on"); markDirty(); }});
+    return b;
+  }));
+}
+function leadChips(it) {
+  return el("span", {class: "chips"}, ...LEADS.map(([m, label]) => {
+    const b = el("button", {type: "button", textContent: label, class: it.leads.includes(m) ? "on" : "",
+      onclick() { const k = it.leads.indexOf(m); k >= 0 ? it.leads.splice(k, 1) : it.leads.push(m); b.classList.toggle("on"); markDirty(); }});
+    return b;
+  }));
+}
+const input = (it, key, attrs) => el("input", {...attrs, value: it[key] ?? "", oninput(e) { it[key] = e.target.value; markDirty(); }});
+function sw(it) {
+  return el("label", {class: "switch", title: "開／關"}, el("input", {type: "checkbox", checked: it.enabled,
+    onchange(e) { it.enabled = e.target.checked; changed(); }}), el("span"));
+}
+function repeatSeg(it) {
+  const set = r => { it.repeat = r; if (r === "once" && !it.date) it.date = selDate; if (r === "weekly" && !it.days) it.days = [wdOf(new Date(it.date || Date.now()))]; changed(); };
+  return el("span", {class: "seg"},
+    el("button", {type: "button", textContent: "每週", class: it.repeat === "weekly" ? "on" : "", onclick: () => set("weekly")}),
+    el("button", {type: "button", textContent: "指定日期", class: it.repeat === "once" ? "on" : "", onclick: () => set("once")}));
+}
+function actions(it) {
+  return el("span", {class: "actions"},
+    el("button", {class: "btn", type: "button", textContent: "▶ 試播", onclick: () => preview({id: it.id})}),
+    el("button", {class: "icon", type: "button", title: "刪除", textContent: "✕", onclick() {
+      if (!confirm(`刪除「${it.title || "這一筆"}」？`)) return;
+      S.schedule.items.splice(S.schedule.items.indexOf(it), 1); changed(); }}));
+}
+function when(it) {
+  return it.repeat === "once" ? input(it, "date", {type: "date"}) : dayChips(it);
+}
+
+function card(it) {
+  const c = el("div", {class: `item ${it.type}` + (it.enabled ? "" : " off")});
+  if (it.type === "event") {
+    c.append(
+      el("div", {class: "line"}, sw(it), input(it, "title", {type: "text", placeholder: "行程名稱，例如：微積分", maxLength: 40, class: "grow"}),
+        input(it, "place", {type: "text", placeholder: "地點（可空白）", maxLength: 30, class: "place"}), actions(it)),
+      el("div", {class: "line"}, repeatSeg(it), when(it), input(it, "time", {type: "time"})),
+      el("div", {class: "line"}, el("span", {class: "lab", textContent: "提前提醒"}), leadChips(it)));
+  } else if (it.type === "reminder") {
+    const cat = el("select", {onchange(e) { it.category = e.target.value; markDirty(); }},
+      ...REM_CAT.map(([v, l]) => el("option", {value: v, textContent: l, selected: it.category === v})));
+    c.append(
+      el("div", {class: "line"}, sw(it), cat, input(it, "title", {type: "text", placeholder: "例如：早餐後的降血壓藥", maxLength: 40, class: "grow"}), actions(it)),
+      el("div", {class: "line"}, repeatSeg(it), when(it), input(it, "time", {type: "time"}), el("span", {class: "lab", textContent: "準時提醒"})));
+  } else {
+    const every = el("select", {onchange(e) { it.every = +e.target.value; markDirty(); }},
+      ...EVERY.map(m => el("option", {value: m, textContent: m < 60 ? `每 ${m} 分鐘` : `每 ${m / 60} 小時`, selected: it.every === m})));
+    c.append(
+      el("div", {class: "line"}, sw(it), input(it, "title", {type: "text", placeholder: "例如：伸展一下", maxLength: 40, class: "grow"}), actions(it)),
+      el("div", {class: "line"}, every, el("span", {class: "lab", textContent: "從"}), input(it, "start", {type: "time"}),
+        el("span", {class: "lab", textContent: "到"}), input(it, "end", {type: "time"}), dayChips(it)));
+  }
+  return c;
+}
+
+function newItem(type, extra = {}) {
+  const base = {id: newId(), type, enabled: true, title: ""};
+  const it = type === "event" ? {...base, place: "", repeat: "weekly", days: [wdOf(new Date())], time: "10:00", leads: [30, 10]}
+    : type === "reminder" ? {...base, category: "medicine", repeat: "weekly", days: [0, 1, 2, 3, 4, 5, 6], time: "08:00"}
+    : {...base, category: "custom", every: 60, start: "09:00", end: "18:00", days: [0, 1, 2, 3, 4]};
+  Object.assign(it, extra);
+  S.schedule.items.push(it);
+  changed();
+  setTimeout(() => { const inputs = document.querySelectorAll(`#tab-${tab} input[type=text]`); for (const i of inputs) if (!i.value) { i.focus(); break; } });
+}
+
+// ───────── 畫面 ─────────
+function renderToday() {
+  const now = new Date(), ul = $("#today"); ul.replaceChildren();
+  const list = S.schedule.items.filter(i => i.type !== "interval" && occurs(i, now)).sort(byTime);
+  const hs = items("interval").filter(i => i.enabled && i.days.includes(wdOf(now)));
+  if (!list.length && !hs.length) ul.append(el("li", {className: "empty", textContent: "今天沒有行程和提醒。"}));
+  for (const i of list) ul.append(el("li", {}, el("span", {class: "t", textContent: i.time}),
+    el("span", {class: `tag ${i.type}`, textContent: i.type === "event" ? "行程" : "提醒"}),
+    el("span", {textContent: i.title + (i.place ? `（${i.place}）` : "")})));
+  if (hs.length) ul.append(el("li", {}, el("span", {class: "t", textContent: "全天"}), el("span", {class: "tag interval", textContent: "健康"}),
+    el("span", {textContent: hs.map(i => `${i.title}（每 ${i.every} 分）`).join("、")})));
+}
+
+function renderCal() {
+  const y = calMonth.getFullYear(), m = calMonth.getMonth();
+  $("#month").textContent = `${y} 年 ${m + 1} 月`;
+  const cal = $("#cal"); cal.replaceChildren(...[...WD].map(w => el("div", {class: "wd", textContent: w})));
+  const first = new Date(y, m, 1), start = new Date(y, m, 1 - wdOf(first)), today = ymd(new Date());
+  for (let k = 0; k < 42; k++) {
+    const d = new Date(start); d.setDate(start.getDate() + k);
+    if (k >= 35 && d.getMonth() !== m) break;
+    const ds = ymd(d);
+    const evs = S.schedule.items.filter(i => i.type !== "interval" && i.title && occurs(i, d)).sort(byTime);
+    const cell = el("div", {class: "d" + (d.getMonth() !== m ? " other" : "") + (ds === today ? " today" : "") + (ds === selDate ? " sel" : ""),
+      onclick() { selDate = ds; if (d.getMonth() !== m) { calMonth = new Date(d.getFullYear(), d.getMonth(), 1); } render(); }},
+      el("div", {class: "n", textContent: d.getDate()}));
+    evs.slice(0, 3).forEach(i => cell.append(el("div", {class: "ev " + (i.type === "reminder" ? "reminder" : i.repeat), textContent: `${i.time} ${i.title}`})));
+    if (evs.length > 3) cell.append(el("div", {class: "more", textContent: `還有 ${evs.length - 3} 筆`}));
+    cal.append(cell);
+  }
+  // 選到的那一天
+  const sd = new Date(selDate + "T00:00"), box = $("#day"); box.replaceChildren();
+  box.append(el("h2", {textContent: `${sd.getMonth() + 1} 月 ${sd.getDate()} 日（星期${WD[wdOf(sd)]}）`}));
+  const weekly = S.schedule.items.filter(i => i.type !== "interval" && i.repeat === "weekly" && i.enabled && i.days.includes(wdOf(sd))).sort(byTime);
+  const once = S.schedule.items.filter(i => i.type !== "interval" && i.repeat === "once" && i.date === selDate).sort(byTime);
+  for (const i of weekly) box.append(el("div", {class: "ro"}, el("span", {class: `tag ${i.type}`, textContent: "每週"}),
+    el("b", {textContent: `${i.time} ${i.title}`}), el("span", {class: "link", textContent: "到「每週固定」修改", onclick: () => setTab("weekly")})));
+  once.forEach(i => box.append(card(i)));
+  if (!weekly.length && !once.length) box.append(el("div", {class: "empty", textContent: "這天沒有安排。"}));
+  box.append(el("button", {class: "btn add", type: "button", textContent: "＋ 這天的行程", onclick: () => newItem("event", {repeat: "once", date: selDate, days: undefined})}),
+             el("button", {class: "btn add", type: "button", textContent: "＋ 這天的提醒", onclick: () => newItem("reminder", {repeat: "once", date: selDate, days: undefined, category: "custom"})}));
+}
+
+function renderWeekly() {
+  const fill = (id, list, empty) => { const c = $(id); c.replaceChildren(...(list.length ? list.map(card) : [el("div", {class: "empty", textContent: empty})])); };
+  fill("#w-events", items("event").filter(i => i.repeat === "weekly").sort(byTime), "還沒有每週行程。");
+  fill("#w-reminders", items("reminder").filter(i => i.repeat === "weekly").sort(byTime), "還沒有定時提醒。");
+}
+
+function renderHealth() {
+  $("#intervals").replaceChildren(...items("interval").map(card));
+}
+
+function renderMe() {
+  const wake = $("#wake"); wake.replaceChildren();
+  S.schedule.wake.forEach((w, i) => {
+    const lab = el("label", {class: w.on ? "" : "off"});
+    const cb = el("input", {type: "checkbox", checked: w.on, onchange(e) { w.on = e.target.checked; lab.classList.toggle("off", !w.on); markDirty(); }});
+    lab.append(el("span", {class: "top"}, "星期" + WD[i], cb), input(w, "time", {type: "time"}));
+    wake.append(lab);
+  });
+  if (document.activeElement !== $("#name")) $("#name").value = S.name;
+  $("#likes").textContent = S.likes.length ? "咪奇記得你喜歡：" + S.likes.join("、") : "";
+}
+
+function setTab(t) { tab = t; localStorage.tab = t; render(); }
+
+function render() {
+  $("#now").textContent = `${S.now} · 天氣地點：${S.city}`;
+  $("#conn").textContent = S.connected ? "板子已連線" : "板子未連線";
+  $("#conn").classList.toggle("on", S.connected);
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  for (const t of ["cal", "weekly", "health", "me"]) $("#tab-" + t).style.display = t === tab ? "" : "none";
+  renderToday(); renderCal(); renderWeekly(); renderHealth(); renderMe();
+}
+
+// ───────── 和伺服器溝通 ─────────
+async function api(path, body) {
+  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+async function load() { S = await api("/api/state"); render(); }
+async function save(quiet) {
+  S.name = $("#name").value.trim();
+  const before = S.schedule.items.length;
+  S = await api("/api/save", {schedule: S.schedule, name: S.name});
+  dirty = false; $("#dirty").textContent = "";
+  render();
+  const dropped = before - S.schedule.items.length;
+  if (!quiet) toast(dropped ? `已儲存（${dropped} 筆沒填名稱或時間，已略過）` : "已儲存");
+}
+async function preview(body) {
+  try {
+    if (dirty) await save(true);          // 試播用的是存好的資料
+    const r = await api("/api/preview", body);
+    toast((r.connected ? "咪奇要說：" : "板子沒連線，等連上會說：") + r.text);
+  } catch (e) { toast("試播失敗：" + e.message); }
+}
+
+$("#save").onclick = () => save().catch(e => toast("儲存失敗：" + e.message));
+$("#name").oninput = markDirty;
+$("#prev").onclick = () => { calMonth.setMonth(calMonth.getMonth() - 1); render(); };
+$("#next").onclick = () => { calMonth.setMonth(calMonth.getMonth() + 1); render(); };
+$("#gotoday").onclick = () => { calMonth = new Date(); calMonth.setDate(1); selDate = ymd(new Date()); render(); };
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => setTab(b.dataset.tab));
+document.querySelectorAll("[data-preview]").forEach(b => b.onclick = () => preview({kind: b.dataset.preview}));
+document.querySelectorAll("[data-new]").forEach(b => b.onclick = () => newItem(b.dataset.new));
+window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+setInterval(async () => {                 // 每 20 秒更新連線狀態（有沒存的變更時不動）
+  if (dirty) return;
+  try { S = await api("/api/state"); render(); } catch {}
+}, 20000);
+load().catch(e => { $("#today").replaceChildren(el("li", {textContent: "連不到伺服器：" + e.message})); });
+</script>
+</body>
+</html>

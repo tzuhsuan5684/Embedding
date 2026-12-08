@@ -38,32 +38,106 @@ static void button_poll() {
   if (down) post(EV_WAKE);
 }
 
-// 觸控（每 30ms 輪詢）：濾掉雜訊再送 TOUCH 事件
+// 觸控（每 30ms 輪詢）：手指放開時才判斷是「點一下」還是「上下滑」
 //   * 讀值要合理：剛好 1 根手指、座標在螢幕內（雜訊常讀到 fingers=0xFF 或座標亂跳）
-//   * 連續 kTouchDownPolls 次都按著才算一下（擋掉單次跳動）
-//   * 放開要持續 kTouchUpMs 才能算下一下（擋掉按著時讀值閃斷造成的連發）
+//   * 放開要持續 kTouchUpMs 才算真的放開（擋掉按著時讀值閃斷）
+//   * 點一下：至少按著 kTouchDownPolls 次 → TOUCH；上下滑：垂直移動 >= kSwipeMinPx 且比水平移動多 → 音量 ±1
 static const int      kTouchDownPolls = 2;
+static const int      kSwipePolls     = 3;      // 滑動至少要讀到幾次（擋掉座標亂跳造成的假滑動）
+static const int      kSwipeMinPx     = 50;
+static const bool     kSwipeFlipY     = false;  // 實測上下相反就改成 true
 static const uint32_t kTouchUpMs      = 150;
 static void touch_poll() {
   static uint32_t lastPoll = 0, upSince = 0;
-  static int downPolls = 0;
-  static bool armed = true;
+  static int downPolls = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
   uint32_t now = millis();
   if (now - lastPoll < 30) return;
   lastPoll = now;
   TouchData t;
   bool down = cstRead(t) && t.fingers == 1 && t.x < 240 && t.y < 240;
   if (down) {
+    if (downPolls == 0) { x0 = t.x; y0 = t.y; }
+    x1 = t.x; y1 = t.y;
+    downPolls++;
     upSince = 0;
-    if (++downPolls == kTouchDownPolls && armed) {
-      armed = false;
-      Con.printf("觸控 x=%u y=%u\n", t.x, t.y);
-      post(EV_TOUCH);
+    return;
+  }
+  if (downPolls == 0) return;
+  if (!upSince) upSince = now ? now : 1;
+  if (now - upSince < kTouchUpMs) return;     // 還沒確定放開
+
+  int dx = x1 - x0, dy = (y1 - y0) * (kSwipeFlipY ? -1 : 1);
+  if (downPolls >= kSwipePolls && abs(dy) >= kSwipeMinPx && abs(dy) > abs(dx) * 3 / 2) {
+    Con.printf("觸控 %s滑（dy=%d）\n", dy < 0 ? "上" : "下", dy);
+    post(dy < 0 ? EV_VOL_UP : EV_VOL_DOWN);
+  } else if (downPolls >= kTouchDownPolls) {
+    Con.printf("觸控 x=%d y=%d\n", x0, y0);
+    post(EV_TOUCH);
+  }
+  downPolls = 0;
+}
+
+// ───────── 螢幕外圈狀態光環（顏色 = robot.h 的 ringRGB）─────────
+// 臉框外的部分（上下左右四塊）只在顏色變的時候畫一次；臉框內的部分每次重畫那幾列時一起補上。
+static const float kRingOut = 119.0f, kRingIn = 114.0f;
+
+static inline float ring_cover(int x, int y) {          // 這個像素被光環蓋住多少（0~1，邊緣反鋸齒）
+  float dx = x + 0.5f - 120, dy = y + 0.5f - 120, d = sqrtf(dx * dx + dy * dy);
+  float a = fminf(d - kRingIn, kRingOut - d) + 0.5f;
+  return a <= 0 ? 0 : (a >= 1 ? 1 : a);
+}
+// 光環顏色；計時中（ringFrac < 1）從 12 點鐘方向順時針算，超過剩餘比例的部分畫成暗色
+static inline uint16_t ring_px(float a, int x, int y) {
+  if (ringFrac < 1.0f) {
+    float th = atan2f(x + 0.5f - 120, 120 - (y + 0.5f)) * (0.5f / 3.14159265f);   // -0.5..0.5，12 點 = 0
+    if (th < 0) th += 1;
+    if (th > ringFrac) a *= 0.15f;
+  }
+  return ovColor((uint8_t)(ringRGB[0] * a), (uint8_t)(ringRGB[1] * a), (uint8_t)(ringRGB[2] * a));
+}
+
+// 畫一塊臉框外的矩形區域（整塊重畫，背景黑）
+static void ring_region(int x, int y, int w, int h) {
+  const int perBand = LCD_BAND_W * LCD_BAND_ROWS / w;   // 每塊緩衝放得下幾列
+  lcdBeginRows(x, y, w, h);
+  for (int r = 0; r < h; r += perBand) {
+    int rows = min(perBand, h - r);
+    uint16_t *buf = lcdBandBuf();
+    for (int j = 0; j < rows; j++)
+      for (int i = 0; i < w; i++) {
+        float a = ring_cover(x + i, y + r + j);
+        buf[j * w + i] = a > 0 ? ring_px(a, x + i, y + r + j) : 0;
+      }
+    lcdPushBand(rows, w);
+  }
+}
+
+static void ring_outside() {
+  ring_region(0, 0, 240, FACE_RY0);                                         // 上
+  ring_region(0, FACE_RY0 + FACE_RH, 240, 240 - FACE_RY0 - FACE_RH);        // 下
+  ring_region(0, FACE_RY0, FACE_RX0, FACE_RH);                              // 左
+  ring_region(FACE_RX0 + FACE_RW, FACE_RY0, 240 - FACE_RX0 - FACE_RW, FACE_RH);   // 右
+}
+
+// 臉框內的光環：補進帶狀緩衝（只畫在黑色的地方，不蓋到眼睛）
+static void ring_band(uint16_t *buf, int by0, int rows) {
+  for (int j = 0; j < rows; j++) {
+    int sy = FACE_RY0 + by0 + j;
+    float yy = sy + 0.5f - 120;
+    if (fabsf(yy) > kRingOut + 1) continue;
+    float ro = kRingOut + 1, ri = kRingIn - 1;
+    int xo = (int)sqrtf(ro * ro - yy * yy) + 1;
+    int xi = fabsf(yy) < ri ? (int)sqrtf(ri * ri - yy * yy) : 0;
+    uint16_t *row = buf + j * FACE_RW;
+    for (int side = -1; side <= 1; side += 2) {
+      int a0 = side < 0 ? 120 - xo : 120 + xi, a1 = side < 0 ? 120 - xi : 120 + xo;
+      for (int sx = max(a0, FACE_RX0); sx <= min(a1, FACE_RX0 + FACE_RW - 1); sx++) {
+        uint16_t &px = row[sx - FACE_RX0];
+        if (px) continue;
+        float a = ring_cover(sx, sy);
+        if (a > 0) px = ring_px(a, sx, sy);
+      }
     }
-  } else {
-    downPolls = 0;
-    if (!upSince) upSince = now ? now : 1;
-    if (!armed && now - upSince >= kTouchUpMs) armed = true;
   }
 }
 
@@ -71,18 +145,30 @@ static void touch_poll() {
 static void draw_frame() {
   static uint32_t last = micros();
   static int prevLo = 0, prevHi = FACE_RH - 1;     // 上一幀畫過的列（要擦掉）；第一幀整塊更新
+  static uint8_t lastRing[3] = {1, 2, 3};          // 不可能的值：第一幀一定會畫光環
+  static int lastFrac = -1;
+  int frac = (int)(ringFrac * 180);                 // 計時倒數：每縮短 2 度重畫一次
+  bool ringChanged = memcmp(lastRing, ringRGB, 3) != 0 || frac != lastFrac;
+  if (ringChanged) {                                // 光環換色：臉框外重畫，臉框內整塊重畫一次
+    memcpy(lastRing, ringRGB, 3);
+    lastFrac = frac;
+    ring_outside();
+    prevLo = 0; prevHi = FACE_RH - 1;
+  }
   uint32_t nowUs = micros();
   face.update((nowUs - last) * 1e-6f);
   last = nowUs;
   face.prepare();
 
   bool showVol = ovVolTimer.running(), showTime = ovTimeTimer.running();
+  bool showLeft = !showTime && ovTimerTimer.running();   // 計時剩餘 MM:SS（和時間顯示同位置）
+  uint32_t left = (timer_left_ms() + 999) / 1000;
   struct tm tmv = {};
   if (showTime) { time_t t = time(nullptr); localtime_r(&t, &tmv); }
 
   int lo = face.rowLo(), hi = face.rowHi();
   if (showVol)  { lo = min(lo, kOvVolY0);  hi = max(hi, kOvVolY1); }
-  if (showTime) { lo = min(lo, kOvTimeY0); hi = max(hi, kOvTimeY1); }
+  if (showTime || showLeft) { lo = min(lo, kOvTimeY0); hi = max(hi, kOvTimeY1); }
   int curLo = lo, curHi = hi;
   if (prevLo <= prevHi) { lo = min(lo, prevLo); hi = max(hi, prevHi); }
   prevLo = curLo; prevHi = curHi;
@@ -94,9 +180,11 @@ static void draw_frame() {
     uint16_t *buf = lcdBandBuf();
     memset(buf, 0, (size_t)FACE_RW * rows * 2);
     face.raster(buf, y, rows);
+    ring_band(buf, y, rows);
     OvBand b = {buf, y, rows};
     if (showVol) ovVolume(b, volume);
     if (showTime) ovTime(b, clock_valid(), tmv.tm_hour, tmv.tm_min);
+    if (showLeft) ovTime(b, true, min(left / 60, 99UL), left % 60);
     lcdPushBand(rows);
   }
 }
@@ -134,7 +222,6 @@ void loop() {
   robot_tick();
   net_poll();
   ws_poll();
-  draw_frame();
-  fps_report();
+  if (!screenOff) { draw_frame(); fps_report(); }   // 關螢幕時不畫，省 CPU 和 SPI
   delay(1);              // 讓出 CPU 給核心1 的 idle 任務（task watchdog）
 }

@@ -1,8 +1,9 @@
 // console.h - 序列埠 115200 鍵盤：模擬事件 + 表情除錯
 //  w 喚醒   k 下一個本機指令命中   u 指令沒命中(上傳筆電)   y 筆電回覆(emotion 輪流換)
-//  g 聽不懂(STT 空白)   x 逾時   t 摸頭   n 網路 通/斷（見 net.h）   v 顯示音量   p 試聽提示音(輪流)   ? 說明
+//  g 聽不懂(STT 空白)   x 逾時   t 摸頭   + / - 上滑/下滑(音量)   n 網路 通/斷（見 net.h）   v 顯示音量   p 試聽提示音(輪流)   ? 說明
 //  m 記憶體：內部 RAM / PSRAM 剩多少、各任務堆疊還剩多少（調堆疊大小用）
-//  除錯：1~9 a b c 直接顯示表情（待機 聆聽 思考 說話 開心 生氣 睡覺 離線 驚訝 興奮 困惑 害羞）
+//  除錯：1~9 a b c e 直接顯示表情（待機 聆聽 思考 說話 開心 生氣 睡覺 離線 驚訝 興奮 困惑 害羞 溫柔）
+//  r 計時 10 秒（測試外圈倒數和鬧鈴）
 //        d 表情輪播 demo
 #pragma once
 #include <Arduino.h>
@@ -12,7 +13,7 @@
 #include "esp_heap_caps.h"
 
 static const char *const kFaceName[FACE_COUNT] = {"待機", "聆聽", "思考", "說話", "開心", "生氣", "睡覺", "離線",
-                                                  "驚訝", "興奮", "困惑", "害羞"};
+                                                  "驚訝", "興奮", "困惑", "害羞", "溫柔"};
 static const uint32_t kDemoIntervalMs = 3500;
 
 static bool demo = false;
@@ -20,7 +21,7 @@ static OneShot demoTimer;
 
 static void console_help() {
   Con.println("w 喚醒 | k 本機指令命中(輪流) | u 沒命中→上傳 | y 筆電回覆(emotion輪流) | g 聽不懂 | x 逾時");
-  Con.println("t 摸頭 | n 網路通/斷 | v 音量 | p 試聽提示音 | d 輪播 | m 記憶體 | 1~9 a b c 直接顯示表情");
+  Con.println("t 摸頭 | + / - 上滑/下滑調音量 | n 網路通/斷 | v 音量 | p 試聽提示音 | d 輪播 | m 記憶體 | 1~9 a b c e 直接顯示表情 | r 計時 10 秒");
   Con.println("（實機：說喚醒詞或按 BOOT 鍵 = 喚醒）");
 }
 
@@ -59,10 +60,10 @@ static void mem_report() {
 
 static void handleKey(char c) {
   static int cmdIdx = 0, emoIdx = 0, sndIdx = 0;
-  static const char *const emos[] = {"neutral", "happy", "excited", "surprise", "confused", "shy", "angry"};
+  static const char *const emos[] = {"neutral", "happy", "excited", "surprise", "confused", "shy", "angry", "caring"};
   static const int emoCount = sizeof(emos) / sizeof(emos[0]);
 
-  int k = (c >= '1' && c <= '9') ? c - '1' : (c >= 'a' && c <= 'c') ? c - 'a' + 9 : -1;
+  int k = (c >= '1' && c <= '9') ? c - '1' : (c >= 'a' && c <= 'c') ? c - 'a' + 9 : c == 'e' ? 12 : -1;
   if (k >= 0 && k < FACE_COUNT) {
     demo = false; demoTimer.stop();
     face.set((Face)k);
@@ -83,7 +84,10 @@ static void handleKey(char c) {
     case 'g': post(EV_NOSPEECH); break;
     case 'x': post(EV_TIMEOUT); break;
     case 't': post(EV_TOUCH); break;
+    case '+': post(EV_VOL_UP); break;
+    case '-': post(EV_VOL_DOWN); break;
     case 'n': net_toggle(); break;
+    case 'r': timer_start(10); break;
     case 'v': Con.printf("音量=%d\n", volume); break;
     case 'p':
       Con.printf("提示音: %s\n", kSoundName[sndIdx]);
