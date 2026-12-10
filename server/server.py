@@ -3,6 +3,7 @@
 ESP32 上傳一段話 → 語音轉文字（faster-whisper）→ 小語言模型（Ollama Qwen）→ 文字轉語音（edge-tts）→ 串流回 ESP32。
 保留最近 5 輪對話當記憶（每條連線各自一份）；使用者的名字和喜好另外存在 memory.json（重開也記得）。
 計時、報時、天氣、記名字見 skills.py；起床早安、課表、吃藥提醒見 schedule.py（設定網頁 webui.py）。
+模型回覆的解析與切句見 reply.py；音量、錄音存檔見 audio.py。
 
 流水線（降低「講完 → 開口」的延遲）：
   * LLM 用串流輸出，一邊生成一邊切句子；第一句一出來就送去 TTS，不等整段生成完
@@ -28,16 +29,11 @@ ESP32 上傳一段話 → 語音轉文字（faster-whisper）→ 小語言模型
 """
 import argparse
 import asyncio
-import csv
-import glob
 import json
 import logging
 import os
-import re
-import shutil
 import socket
 import time
-import wave
 from collections import deque
 from datetime import datetime
 
@@ -45,6 +41,9 @@ import numpy as np
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
+from audio import RATE, RECORD_DIR, Recorder, dbfs, normalize_loudness
+from reply import (EMOTIONS, ReplyParser, SentenceSplitter, normalize_emotion, reply_json,
+                   strip_asides)
 from schedule import Schedule
 from skills import Skills
 from webui import start_webui
@@ -53,16 +52,14 @@ from webui import start_webui
 os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
-RATE = 16000
-EMOTIONS = ["neutral", "happy", "excited", "surprise", "confused", "shy", "angry", "caring"]
+log = logging.getLogger("robot")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 MEMORY_TURNS = 5
 SEND_CHUNK = 3200                 # 每幀 0.1 秒（3200 bytes）
 MAX_LEAD = 1.5                    # 最多領先播放進度幾秒（ESP32 喇叭緩衝約 2 秒，不會塞爆）
-SENTENCE_END = "。！？!?；;…\n"
-FIRST_SPLIT = "，,、"              # 第一句遇到逗號就先切，讓第一段語音早點出來
-FIRST_MIN_CHARS = 6
 
-PERSONA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "persona.md")
+PERSONA_FILE = os.path.join(HERE, "persona.md")
 DEFAULT_PERSONA = "你是一台放在桌上的可愛語音機器人。"
 
 # 輸出格式固定寫在程式裡（角色設定檔改壞了也不會讓 ESP32 收到看不懂的格式）
@@ -83,80 +80,6 @@ STT_PROMPT = "以下是繁體中文的對話。現在幾點？今天星期幾？
 
 # TTS 發音修正：edge-tts 念錯的破音字，送去合成前換成同音字（只影響念法，顯示的文字不變）
 PRONOUNCE = {"行程": "形程", "行事曆": "形事曆"}
-
-# TTS 響度：edge-tts 原始語音約 -20 dBFS，比提示音小 15 dB；拉到目標響度後再柔性限幅，避免破音
-TTS_TARGET_DBFS = -14.0
-TTS_PEAK = 0.89                   # 限幅上限（約 -1 dBFS）
-
-log = logging.getLogger("robot")
-
-RECORD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recordings")
-RECORD_MIN_FREE_MB = 1024         # 硬碟剩不到 1 GB 就不存錄音
-
-
-class Recorder:
-    """--save-audio：把每段上傳的錄音存成 wav，並在 index.csv 記下聽到什麼、回了什麼（除錯用）
-
-    硬碟保護：資料夾總大小超過 max_mb 就從最舊的刪起；硬碟剩不到 1 GB 時暫停存檔。
-    一秒錄音約 32 KB，預設上限 200 MB 約可存 6000 句（3 秒一句）。
-    """
-
-    def __init__(self, folder: str, max_mb: float):
-        self.folder, self.max_bytes = folder, int(max_mb * 1024 * 1024)
-        os.makedirs(folder, exist_ok=True)
-        self.index = os.path.join(folder, "index.csv")
-        if not os.path.exists(self.index):          # utf-8-sig：Windows Excel 打開中文才不會亂碼
-            with open(self.index, "w", newline="", encoding="utf-8-sig") as f:
-                csv.writer(f).writerow(["時間", "檔名", "秒數", "音量dBFS", "聽到", "回覆"])
-        self.low_disk_warned = False
-        log.info("錄音存到 %s（上限 %.0f MB，超過就刪最舊的）", folder, max_mb)
-
-    def save(self, turn, pcm: np.ndarray, heard: str, reply: str):
-        if shutil.disk_usage(self.folder).free < RECORD_MIN_FREE_MB * 1024 * 1024:
-            if not self.low_disk_warned:
-                log.warning("硬碟剩不到 %d MB，暫停存錄音", RECORD_MIN_FREE_MB)
-                self.low_disk_warned = True
-            return
-        self.low_disk_warned = False
-        now = datetime.now()
-        name = f"{now:%Y%m%d-%H%M%S}_{turn}.wav"
-        with wave.open(os.path.join(self.folder, name), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(RATE)
-            w.writeframes(pcm.tobytes())
-        with open(self.index, "a", newline="", encoding="utf-8-sig") as f:
-            csv.writer(f).writerow([f"{now:%Y-%m-%d %H:%M:%S}", name, f"{len(pcm) / RATE:.1f}",
-                                    f"{dbfs(pcm):.1f}", heard, reply])
-        self.prune()
-
-    def prune(self):
-        files = sorted(glob.glob(os.path.join(self.folder, "*.wav")))     # 檔名開頭是時間 → 排序 = 由舊到新
-        sizes = {f: os.path.getsize(f) for f in files}
-        total = sum(sizes.values())
-        for f in files:
-            if total <= self.max_bytes:
-                break
-            total -= sizes[f]
-            os.remove(f)
-
-
-def dbfs(pcm: np.ndarray) -> float:
-    """int16 音訊的 RMS 音量（dBFS，0 = 最大聲；說話通常在 -35 ~ -15）"""
-    rms = float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2))) if len(pcm) else 0.0
-    return 20 * np.log10(max(rms, 1.0) / 32768)
-
-
-_PARENS = re.compile(r"（[^（）]*）|\([^()]*\)|【[^【】]*】|\[[^\[\]]*\]|\*[^*]*\*")
-_OPEN = re.compile(r"[（(【\[*][^）)】\]*]*$")
-
-
-def strip_asides(text: str, final: bool = False) -> str:
-    """刪掉括號裡的動作 / 旁白，例如「（悄悄說）」「(笑)」；還沒收完的括號先截掉，等關上再決定"""
-    text = _PARENS.sub("", text)
-    if not final:
-        text = _OPEN.sub("", text)
-    return text
 
 
 def load_persona(path: str) -> tuple[str, list[dict]]:
@@ -186,8 +109,7 @@ def load_persona(path: str) -> tuple[str, list[dict]]:
                 log.warning("角色設定檔的情緒 %r 不在清單內，改成 neutral", emotion)
                 emotion = "neutral"
             shots.append({"role": "user", "content": user})
-            shots.append({"role": "assistant",
-                          "content": json.dumps({"emotion": emotion, "text": text}, ensure_ascii=False)})
+            shots.append({"role": "assistant", "content": reply_json(emotion, text)})
             user = None
     return "\n".join(persona).strip() or DEFAULT_PERSONA, shots
 
@@ -198,19 +120,6 @@ def now_text() -> str:
     hour = t.hour % 12 or 12
     part = "凌晨" if t.hour < 6 else "上午" if t.hour < 12 else "中午" if t.hour < 13 else "下午" if t.hour < 18 else "晚上"
     return f"{t.year} 年 {t.month} 月 {t.day} 日 星期{'一二三四五六日'[t.weekday()]} {part} {hour}:{t.minute:02d}"
-
-
-def normalize_loudness(pcm: np.ndarray) -> np.ndarray:
-    """int16 語音 → 拉到 TTS_TARGET_DBFS，超過 TTS_PEAK 的部分用 tanh 柔性壓縮"""
-    x = pcm.astype(np.float32) / 32768.0
-    rms = float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0
-    if rms < 1e-4:                                   # 幾乎無聲：不放大雜訊
-        return pcm
-    x *= 10 ** (TTS_TARGET_DBFS / 20) / rms
-    over = np.abs(x) > TTS_PEAK * 0.7                # 只壓接近上限的峰值，其餘保持線性
-    knee = TTS_PEAK * 0.7
-    x[over] = np.sign(x[over]) * (knee + (TTS_PEAK - knee) * np.tanh((np.abs(x[over]) - knee) / (TTS_PEAK - knee)))
-    return (x * 32767).astype(np.int16)
 
 
 # ───────── 語音轉文字 ─────────
@@ -262,126 +171,23 @@ class LLM:
                                keep_alive=-1, options={"num_predict": 1}, **self.extra)
 
 
-class ReplyParser:
-    """一邊收 LLM 的 JSON 片段 {"emotion": "...", "text": "..."}，一邊取出 emotion 與已生成的 text"""
-    _EMO = re.compile(r'"emotion"\s*:\s*"([^"]*)"')
-    _TEXT = re.compile(r'"text"\s*:\s*"')
-
-    def __init__(self):
-        self.raw = ""
-        self.emotion: str | None = None
-        self.text = ""
-        self.text_done = False
-        self._start: int | None = None
-
-    def feed(self, chunk: str):
-        self.raw += chunk
-        if self.emotion is None and (m := self._EMO.search(self.raw)):
-            self.emotion = m.group(1).strip().lower()
-        if self._start is None and (m := self._TEXT.search(self.raw)):
-            self._start = m.end()
-        if self._start is not None and not self.text_done:
-            self.text, self.text_done = _json_string_prefix(self.raw, self._start)
-
-    def finish(self) -> tuple[str, str]:
-        """生成結束：回傳最終 (text, emotion)；格式不對時退回整段解析"""
-        if self._start is None:
-            return parse_reply(self.raw)
-        emotion = self.emotion if self.emotion in EMOTIONS else "neutral"
-        return self.text.strip() or "嗯…我不知道怎麼回答。", emotion
-
-
-_ESC = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
-
-
-def _json_string_prefix(raw: str, i: int) -> tuple[str, bool]:
-    """從 raw[i] 開始解 JSON 字串內容（可能還沒收完）；回傳 (目前解出的文字, 是否已遇到結尾引號)"""
-    out = []
-    while i < len(raw):
-        c = raw[i]
-        if c == '"':
-            return "".join(out), True
-        if c == "\\":
-            if i + 1 >= len(raw):
-                break
-            e = raw[i + 1]
-            if e == "u":
-                if i + 6 > len(raw):
-                    break
-                try:
-                    out.append(chr(int(raw[i + 2:i + 6], 16)))
-                except ValueError:
-                    pass
-                i += 6
-                continue
-            out.append(_ESC.get(e, e))
-            i += 2
-            continue
-        out.append(c)
-        i += 1
-    return "".join(out), False
-
-
-class SentenceSplitter:
-    """把逐漸變長的回答切成句子：遇到句尾標點就切；第一句夠長時遇到逗號也先切"""
-
-    def __init__(self):
-        self.pos = 0
-        self.count = 0
-
-    def take(self, text: str, final: bool = False) -> list[str]:
-        out = []
-        i = self.pos
-        while i < len(text):
-            c = text[i]
-            seg_len = i + 1 - self.pos
-            if c in SENTENCE_END or (self.count == 0 and c in FIRST_SPLIT and seg_len >= FIRST_MIN_CHARS):
-                self._emit(text[self.pos:i + 1], out)
-                self.pos = i + 1
-            i += 1
-        if final and self.pos < len(text):
-            self._emit(text[self.pos:], out)
-            self.pos = len(text)
-        return out
-
-    def _emit(self, seg: str, out: list):
-        seg = seg.strip()
-        if any(ch.isalnum() for ch in seg):      # 只有標點的片段不用念
-            out.append(seg)
-            self.count += 1
-
-
-def parse_reply(raw: str) -> tuple[str, str]:
-    """模型輸出 → (text, emotion)；格式不對就整段當回答、情緒 neutral"""
-    try:
-        data = json.loads(raw)
-        text = str(data.get("text", "")).strip()
-        emotion = str(data.get("emotion", "neutral")).strip().lower()
-    except (json.JSONDecodeError, AttributeError):
-        text, emotion = raw.strip(), "neutral"
-    if emotion not in EMOTIONS:
-        emotion = "neutral"
-    return text or "嗯…我不知道怎麼回答。", emotion
-
-
 # ───────── 文字轉語音 ─────────
 class TTS:
     def __init__(self, voice: str):
-        import edge_tts      # noqa: F401  先確認有裝
-        import miniaudio     # noqa: F401
+        import edge_tts                              # 啟動時就載入，沒裝的話馬上知道
+        import miniaudio
+        self.edge_tts, self.miniaudio = edge_tts, miniaudio
         self.voice = voice
 
     async def __call__(self, text: str) -> bytes:
-        import edge_tts
-        import miniaudio
         for wrong, right in PRONOUNCE.items():
             text = text.replace(wrong, right)
         mp3 = bytearray()
-        async for chunk in edge_tts.Communicate(text, self.voice).stream():
+        async for chunk in self.edge_tts.Communicate(text, self.voice).stream():
             if chunk["type"] == "audio":
                 mp3 += chunk["data"]
-        decoded = miniaudio.decode(bytes(mp3), output_format=miniaudio.SampleFormat.SIGNED16,
-                                   nchannels=1, sample_rate=RATE)
+        decoded = self.miniaudio.decode(bytes(mp3), output_format=self.miniaudio.SampleFormat.SIGNED16,
+                                        nchannels=1, sample_rate=RATE)
         return normalize_loudness(np.frombuffer(decoded.samples, dtype=np.int16)).tobytes()
 
 
@@ -395,16 +201,18 @@ class Mock:
 
     async def llm_stream(self, text: str, history: deque, context: list[str] = ()):
         self.n += 1
-        raw = json.dumps({"emotion": EMOTIONS[self.n % len(EMOTIONS)],
-                          "text": f"這是第 {self.n} 次測試回覆，一切正常。"}, ensure_ascii=False)
+        raw = reply_json(EMOTIONS[self.n % len(EMOTIONS)], f"這是第 {self.n} 次測試回覆，一切正常。")
         for i in range(0, len(raw), 4):                 # 模擬一段一段吐出來
             await asyncio.sleep(0.02)
             yield raw[i:i + 4]
 
     async def tts(self, text: str) -> bytes:
         t = np.arange(int(RATE * 0.25)) / RATE
-        tone = lambda hz: (np.sin(2 * np.pi * hz * t) * 8000).astype(np.int16)
         gap = np.zeros(int(RATE * 0.1), np.int16)
+
+        def tone(hz):
+            return (np.sin(2 * np.pi * hz * t) * 8000).astype(np.int16)
+
         return np.concatenate([tone(660), gap, tone(880), gap, tone(1100)]).tobytes()
 
 
@@ -426,6 +234,15 @@ class Session:
         if self.task and not self.task.done():
             self.task.cancel()
 
+    def _start(self, turn, coro):
+        """開始一輪新的回答（板子送 cancel 時用 task_turn 判斷要不要中斷）"""
+        self.task_turn = turn
+        self.task = asyncio.create_task(coro)
+
+    def _remember(self, text: str, reply: str, emotion: str):
+        self.history.append({"role": "user", "content": text})
+        self.history.append({"role": "assistant", "content": reply_json(emotion, reply)})
+
     async def run(self):
         async for msg in self.ws:
             if isinstance(msg, bytes):
@@ -442,12 +259,10 @@ class Session:
                 self.turn, self.audio = turn, bytearray()
             elif t == "listen_end" and turn == self.turn:
                 audio, self.turn = bytes(self.audio), None
-                self.task_turn = turn
-                self.task = asyncio.create_task(self.answer(turn, audio))
+                self._start(turn, self.answer(turn, audio))
             elif t == "text":                                # 不用語音辨識，直接給文字
                 self.cancel()
-                self.task_turn = turn
-                self.task = asyncio.create_task(self.answer(turn, None, str(m.get("text", ""))))
+                self._start(turn, self.answer(turn, None, str(m.get("text", ""))))
             elif t == "announce_ok":                         # 板子有空了：交給 Engine.announce 繼續
                 fut = self.engine.waiting.get(turn)
                 if fut and not fut.done():
@@ -456,12 +271,10 @@ class Session:
                 self.cancel()
 
     async def answer(self, turn, audio: bytes | None, given_text: str = ""):
+        """一輪問答：（語音轉文字）→ skills 固定回答，或問語言模型 → 念出來"""
         e = self.engine
         t0 = time.perf_counter()
-        tts_q: asyncio.Queue = asyncio.Queue()           # 依序放每句的 TTS 任務；None = 結束
         pcm, heard, reply = None, None, ""
-        sender = None
-        pending: list[asyncio.Task] = []
         try:
             if audio is None:
                 text = given_text
@@ -469,8 +282,7 @@ class Session:
             else:
                 pcm = np.frombuffer(audio, dtype=np.int16)
                 log.info("[%s] 收到 %.1f 秒音訊，音量 %.1f dBFS", turn, len(pcm) / RATE, dbfs(pcm))
-                text = await asyncio.to_thread(e.stt, pcm)
-                heard = text
+                text = heard = await asyncio.to_thread(e.stt, pcm)
                 log.info("[%s] 聽到：%s（%.1f s）", turn, text, time.perf_counter() - t0)
             await self.send(type="stt", text=text, id=turn)
             if not text:
@@ -483,54 +295,9 @@ class Session:
                 reply, emotion = skill.reply, skill.emotion
                 log.info("[%s] 回覆 [%s]：%s（%.1f s，固定回答）", turn, emotion, reply, time.perf_counter() - t0)
                 await self.speak_fixed(turn, reply, emotion, t0)
-                self.history.append({"role": "user", "content": text})
-                self.history.append({"role": "assistant", "content": json.dumps(
-                    {"emotion": emotion, "text": reply}, ensure_ascii=False)})
-                return
-
-            parser, splitter = ReplyParser(), SentenceSplitter()
-            ready: list[str] = []                        # 已切好、等 emotion 確定後才送 TTS 的句子
-            replied = False
-
-            async def flush(final=False):
-                nonlocal replied, sender
-                spoken = strip_asides(parser.text, final or parser.text_done)
-                ready.extend(splitter.take(spoken, final or parser.text_done))
-                if not ready or (parser.emotion is None and not final):
-                    return                               # 先知道情緒才送 reply（ESP32 收到 reply 才收語音）
-                if not replied:
-                    replied = True
-                    emo = parser.emotion if parser.emotion in EMOTIONS else "neutral"
-                    await self.send(type="reply", text=spoken, emotion=emo, id=turn)
-                    log.info("[%s] 第一句 [%s]：%s（%.1f s）", turn, emo, ready[0], time.perf_counter() - t0)
-                    sender = asyncio.create_task(self._send_audio(turn, tts_q, t0))
-                for seg in ready:
-                    task = asyncio.create_task(e.tts(seg))   # 每句同時開始合成
-                    pending.append(task)
-                    await tts_q.put(task)
-                ready.clear()
-
-            async for chunk in e.llm_stream(text, self.history, skill.context):
-                parser.feed(chunk)
-                await flush()
-            reply, emotion = parser.finish()
-            if (cleaned := strip_asides(reply, True).strip()):
-                reply = cleaned
-            if parser.emotion is None or parser.emotion not in EMOTIONS:
-                parser.emotion = emotion
-            if not parser.text:                          # 模型沒照格式：整段當一句
-                parser.text, parser.text_done = reply, True
-            await flush(final=True)
-            log.info("[%s] 回覆 [%s]：%s（%.1f s）", turn, emotion, reply, time.perf_counter() - t0)
-
-            await tts_q.put(None)
-            if sender:
-                await sender
-            await self.send(type="tts_end", id=turn)
-
-            self.history.append({"role": "user", "content": text})
-            self.history.append({"role": "assistant", "content": json.dumps(
-                {"emotion": emotion, "text": reply}, ensure_ascii=False)})
+            else:
+                reply, emotion = await self._llm_reply(turn, text, skill.context, t0)
+            self._remember(text, reply, emotion)
         except asyncio.CancelledError:
             log.info("[%s] 已取消", turn)
             raise
@@ -548,6 +315,53 @@ class Session:
                     e.recorder.save(turn, pcm, heard, reply)
                 except OSError as ex:
                     log.warning("[%s] 錄音存檔失敗：%s", turn, ex)
+
+    async def _llm_reply(self, turn, text: str, context: list[str], t0: float) -> tuple[str, str]:
+        """問語言模型，一邊生成一邊切句、合成、送出語音（reply → 語音 → tts_end）；回傳最終 (回答, 情緒)"""
+        e = self.engine
+        parser, splitter = ReplyParser(), SentenceSplitter()
+        tts_q: asyncio.Queue = asyncio.Queue()           # 依序放每句的 TTS 任務；None = 結束
+        pending: list[asyncio.Task] = []
+        ready: list[str] = []                            # 已切好、等 emotion 確定後才送 TTS 的句子
+        sender: asyncio.Task | None = None               # 有值 = 已經送出 reply、開始送語音
+
+        async def flush(final=False):
+            nonlocal sender
+            done = final or parser.text_done
+            spoken = strip_asides(parser.text, done)
+            ready.extend(splitter.take(spoken, done))
+            if not ready or (parser.emotion is None and not final):
+                return                                   # 先知道情緒才送 reply（ESP32 收到 reply 才收語音）
+            if sender is None:
+                emo = normalize_emotion(parser.emotion)
+                await self.send(type="reply", text=spoken, emotion=emo, id=turn)
+                log.info("[%s] 第一句 [%s]：%s（%.1f s）", turn, emo, ready[0], time.perf_counter() - t0)
+                sender = asyncio.create_task(self._send_audio(turn, tts_q, t0))
+            for seg in ready:
+                task = asyncio.create_task(e.tts(seg))   # 每句同時開始合成
+                pending.append(task)
+                await tts_q.put(task)
+            ready.clear()
+
+        try:
+            async for chunk in e.llm_stream(text, self.history, context):
+                parser.feed(chunk)
+                await flush()
+            reply, emotion = parser.finish()
+            reply = strip_asides(reply, True).strip() or reply
+            if parser.emotion not in EMOTIONS:
+                parser.emotion = emotion
+            if not parser.text:                          # 模型沒照格式：整段當一句
+                parser.text, parser.text_done = reply, True
+            await flush(final=True)
+            log.info("[%s] 回覆 [%s]：%s（%.1f s）", turn, emotion, reply, time.perf_counter() - t0)
+
+            await tts_q.put(None)
+            if sender:
+                await sender
+            await self.send(type="tts_end", id=turn)
+            return reply, emotion
+        finally:
             for task in pending:
                 task.cancel()
             if sender and not sender.done():
@@ -571,8 +385,7 @@ class Session:
     async def speak_announce(self, aid: int, text: str, emotion: str, tts_task: asyncio.Task):
         """主動提醒：當成這條連線的一輪問答來念（板子點螢幕取消時會送 cancel，可以中斷）"""
         self.cancel()
-        self.task_turn = aid
-        self.task = asyncio.create_task(self.speak_fixed(aid, text, emotion, time.perf_counter(), tts_task))
+        self._start(aid, self.speak_fixed(aid, text, emotion, time.perf_counter(), tts_task))
         try:
             await self.task
         except asyncio.CancelledError:
@@ -595,6 +408,7 @@ class Session:
                 sent = max(sent, time.perf_counter() - start) + len(chunk) / 2 / RATE
 
 
+# ───────── 整台伺服器 ─────────
 class Engine:
     def __init__(self, args):
         self.recorder = Recorder(args.save_audio, args.save_audio_mb) if args.save_audio else None
@@ -622,7 +436,9 @@ class Engine:
         return task
 
     def board_connected(self) -> bool:
-        return any(s.ws.remote_address and s.ws.remote_address[0] not in ("127.0.0.1", "::1") for s in self.sessions)
+        """有沒有板子連著（本機的 test_client 不算）"""
+        return any(s.ws.remote_address and s.ws.remote_address[0] not in ("127.0.0.1", "::1")
+                   for s in self.sessions)
 
     async def announce(self, text: str, emotion: str, tag: str = "提醒", expire: int = 600):
         """叫板子主動說話；板子在忙（對話中）就每 10 秒再問一次，最多等 expire 秒（預設 10 分鐘）"""
@@ -680,7 +496,7 @@ def lan_ip() -> str:
         return "127.0.0.1"
 
 
-async def main():
+def parse_args():
     ap = argparse.ArgumentParser(description="RobotFace 筆電端伺服器")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--mock", action="store_true", help="測試模式：不跑模型")
@@ -698,7 +514,11 @@ async def main():
                     help="存下板子上傳的每段錄音和辨識結果（預設 recordings/），除錯用")
     ap.add_argument("--save-audio-mb", type=float, default=200,
                     help="錄音資料夾上限（MB），超過就刪最舊的，預設 200")
-    args = ap.parse_args()
+    return ap.parse_args()
+
+
+async def main():
+    args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
 
     engine = Engine(args)

@@ -248,12 +248,14 @@ class Skills:
                 return SkillResult(f"好！幫你計時{say_duration(sec)}，時間到我會叫你。", "happy",
                                    {"type": "timer", "seconds": sec})
             return SkillResult("要計時多久呢？可以說「計時三分鐘」。", "confused")
-        if self.schedule and self._REMIND.search(text):
-            return SkillResult(self.schedule.reminders_text(), "caring")
-        if self.schedule and self._AGENDA.search(text) and "明天" in text:
-            return SkillResult(self.schedule.agenda_text(datetime.now() + timedelta(days=1), "明天"), "happy")
-        if self.schedule and self._AGENDA.search(text) and not re.search(r"昨天|後天|下週|下禮拜", text):
-            return SkillResult(self.schedule.agenda_text(datetime.now()), "happy")
+        if self.schedule:
+            if self._REMIND.search(text):
+                return SkillResult(self.schedule.reminders_text(), "caring")
+            if self._AGENDA.search(text):
+                if "明天" in text:
+                    return SkillResult(self.schedule.agenda_text(datetime.now() + timedelta(days=1), "明天"), "happy")
+                if not re.search(r"昨天|後天|下週|下禮拜", text):
+                    return SkillResult(self.schedule.agenda_text(datetime.now()), "happy")
         if self._TIME.search(text) and len(text) <= 12:
             return SkillResult(f"現在是{say_time(datetime.now())}喔！", "happy")
 

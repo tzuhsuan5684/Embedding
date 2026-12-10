@@ -303,6 +303,8 @@ UART 孔與 USB 孔都能用。沒有硬體或伺服器時可用鍵盤模擬事�
 | [console.h](RobotFaceIDF/main/console.h) / [dualserial.h](RobotFaceIDF/main/dualserial.h) | 序列埠指令、雙埠輸出 |
 | [commands.h](RobotFaceIDF/main/commands.h) | 指令編號 |
 | [server/server.py](server/server.py) | 筆電端 STT → LLM → TTS |
+| [server/reply.py](server/reply.py) | 語言模型回覆的串流解析、切句、刪括號旁白 |
+| [server/audio.py](server/audio.py) | 音量計算、TTS 響度正規化、`--save-audio` 錄音存檔 |
 | [server/skills.py](server/skills.py) | 計時、報時、天氣、記住名字和喜好、查行程 |
 | [server/schedule.py](server/schedule.py) | 作息表：起床早安、課表、吃藥提醒、單次行程，時間到主動提醒 |
 | [server/webui.py](server/webui.py) / [server/web/index.html](server/web/index.html) | 作息設定網頁 |

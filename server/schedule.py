@@ -286,11 +286,16 @@ class Schedule:
                     check(f"int|{it['id']}", at, lambda it=it: self.interval_msg(it), expire=120)
 
         # 同一時間好幾則：有行程 / 定時提醒就不講健康小提醒；健康小提醒撞在一起只講間隔最長的那一則
-        main = [o for o in out if not o[0].split("|")[1] == "int"]
-        health = [o for o in out if o[0].split("|")[1] == "int"]
-        if health and (main or len(health) > 1):
+        def kind(o):                                      # key = "時間|種類|id…"
+            return o[0].split("|")[1]
+
+        main = [o for o in out if kind(o) != "int"]
+        health = [o for o in out if kind(o) == "int"]
+        if main:
+            health = []
+        elif len(health) > 1:
             every = {f"int|{i['id']}": i["every"] for i in d["items"] if i["type"] == "interval"}
-            health = [] if main else [max(health, key=lambda o: every.get(o[0].split("|", 1)[1], 0))]
+            health = [max(health, key=lambda o: every.get(o[0].split("|", 1)[1], 0))]
         out = main + health
 
         if len(self.fired) > 2000:                        # 清掉兩天前的紀錄
