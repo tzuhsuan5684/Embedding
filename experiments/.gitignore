@@ -1,0 +1,8 @@
+# 實驗過程的暫存（合成語音快取、伺服器錄音、記錄檔）
+tts/
+rec/
+*.log
+*.out
+server.pid
+mem_test.json
+__pycache__/

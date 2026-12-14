@@ -288,6 +288,8 @@ UART 孔與 USB 孔都能用。沒有硬體或伺服器時可用鍵盤模擬事�
 | `g` | 聽不懂（STT 空白） | `m` | 記憶體用量 |
 | `x` | 逾時 | `d` | 表情輪播 |
 | `1`–`9` `a` `b` `c` | 直接顯示表情 | `?` | 說明 |
+| `P` | 各模組平均耗時（[prof.h](RobotFaceIDF/main/prof.h)，印完歸零） | `L` | 記錄 6 秒播放音量與嘴型 |
+| `r` | 計時 10 秒 | | |
 
 ## 程式結構
 
@@ -302,6 +304,7 @@ UART 孔與 USB 孔都能用。沒有硬體或伺服器時可用鍵盤模擬事�
 | [face.h](RobotFaceIDF/main/face.h) / [overlay.h](RobotFaceIDF/main/overlay.h) / [lcd.h](RobotFaceIDF/main/lcd.h) | 表情引擎、時間與音量疊圖、螢幕與觸控驅動 |
 | [console.h](RobotFaceIDF/main/console.h) / [dualserial.h](RobotFaceIDF/main/dualserial.h) | 序列埠指令、雙埠輸出 |
 | [commands.h](RobotFaceIDF/main/commands.h) | 指令編號 |
+| [prof.h](RobotFaceIDF/main/prof.h) | 效能量測（esp_timer 累計各模組耗時） |
 | [server/server.py](server/server.py) | 筆電端 STT → LLM → TTS |
 | [server/reply.py](server/reply.py) | 語言模型回覆的串流解析、切句、刪括號旁白 |
 | [server/audio.py](server/audio.py) | 音量計算、TTS 響度正規化、`--save-audio` 錄音存檔 |
@@ -310,3 +313,4 @@ UART 孔與 USB 孔都能用。沒有硬體或伺服器時可用鍵盤模擬事�
 | [server/webui.py](server/webui.py) / [server/web/index.html](server/web/index.html) | 作息設定網頁 |
 | [server/persona.md](server/persona.md) | 角色設定與示範對話 |
 | [server/test_client.py](server/test_client.py) | 不用板子測伺服器（`--text` 直接送文字） |
+| [experiments/](experiments/README.md) | 實機整合測試的程式、數據與結果（喚醒、指令、延遲、打斷、斷線、效能） |

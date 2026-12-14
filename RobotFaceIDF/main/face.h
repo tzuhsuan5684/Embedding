@@ -56,6 +56,7 @@ public:
   void setSpeakLevel(float lv) { speakLevel_ = lv; }
 
   // 嘴巴：on = 顯示（說話中），level = 張開程度 0..1，負值 = 用內建假節奏（例如靜音時）
+  float mouthOpen() const { return mouthOn_ ? mouth_ : 0.0f; }   // 目前嘴巴張開程度（prof.h 量嘴型同步用）
   void setMouth(bool on, float level) {
     if (on && !mouthOn_) mouth_ = 0;         // 每次開口都從閉著開始
     mouthOn_ = on;

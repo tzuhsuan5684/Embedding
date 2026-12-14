@@ -1,0 +1,902 @@
+[
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.497,
+  "prob": 0.54
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.412,
+  "prob": 0.41
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.364,
+  "prob": 0.28
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.435,
+  "prob": 0.33
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.5,
+  "prob": 0.15
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.52,
+  "prob": 0.55
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.352,
+  "prob": 0.17
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.296,
+  "prob": 0.31
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.548,
+  "prob": 0.36
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.33,
+  "prob": 0.2
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.411,
+  "prob": 0.45
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.468,
+  "prob": 0.48
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.428,
+  "prob": 0.29
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.411,
+  "prob": 0.25
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.423,
+  "prob": 0.18
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.523,
+  "prob": 0.37
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.428,
+  "prob": 0.3
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.518,
+  "prob": 0.4
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.434,
+  "prob": 0.35
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.439,
+  "prob": 0.32
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.428,
+  "prob": 0.28
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.545,
+  "prob": 0.43
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.46,
+  "prob": 0.2
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.597,
+  "prob": 0.43
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.438,
+  "prob": 0.33
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.421,
+  "prob": 0.27
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.34,
+  "prob": 0.23
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.405,
+  "prob": 0.28
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.458,
+  "prob": 0.22
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.467,
+  "prob": 0.36
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.368,
+  "prob": 0.51
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.358,
+  "prob": 0.33
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.432,
+  "prob": 0.19
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.367,
+  "prob": 0.66
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.442,
+  "prob": 0.15
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.327,
+  "prob": 0.3
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.313,
+  "prob": 0.19
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.391,
+  "prob": 0.27
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.424,
+  "prob": 0.44
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.323,
+  "prob": 0.16
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.476,
+  "prob": 0.23
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.371,
+  "prob": 0.41
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.376,
+  "prob": 0.38
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.331,
+  "prob": 0.18
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.303,
+  "prob": 0.31
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.445,
+  "prob": 0.17
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.284,
+  "prob": 0.18
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.394,
+  "prob": 0.17
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.361,
+  "prob": 0.33
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.427,
+  "prob": 0.34
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.396,
+  "prob": 0.15
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.436,
+  "prob": 0.24
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.457,
+  "prob": 0.21
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.568,
+  "prob": 0.28
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.516,
+  "prob": 0.52
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.304,
+  "prob": 0.33
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.399,
+  "prob": 0.42
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.448,
+  "prob": 0.6
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.394,
+  "prob": 0.16
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.567,
+  "prob": 0.4
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 1.309,
+  "prob": 0.32
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.454,
+  "prob": 0.17
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.396,
+  "prob": 0.55
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.454,
+  "prob": 0.18
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.461,
+  "prob": 0.2
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.353,
+  "prob": 0.22
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.32,
+  "prob": 0.14
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.29,
+  "prob": 0.22
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.438,
+  "prob": 0.49
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.357,
+  "prob": 0.6
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.448,
+  "prob": 0.16
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.458,
+  "prob": 0.36
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.494,
+  "prob": 0.22
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.427,
+  "prob": 0.28
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.417,
+  "prob": 0.37
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 0.46,
+  "prob": 0.2
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.289,
+  "prob": 0.34
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.374,
+  "prob": 0.23
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.361,
+  "prob": 0.36
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "1 m",
+  "gain": -6.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.389,
+  "prob": 0.27
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-HsiaoChenNeural",
+  "ok": true,
+  "lat": 1.541,
+  "prob": 0.41
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.432,
+  "prob": 0.19
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.456,
+  "prob": 0.38
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-TW-HsiaoYuNeural",
+  "ok": true,
+  "lat": 0.267,
+  "prob": 0.16
+ },
+ {
+  "dist": "3 m",
+  "gain": -15.6,
+  "phrase": "B 自然停頓",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": false,
+  "lat": null,
+  "prob": null
+ },
+ {
+  "dist": "2 m",
+  "gain": -12.0,
+  "phrase": "B 自然停頓",
+  "voice": "zh-TW-YunJheNeural",
+  "ok": true,
+  "lat": 0.472,
+  "prob": 0.25
+ },
+ {
+  "dist": "50 cm",
+  "gain": 0.0,
+  "phrase": "A 連續快念",
+  "voice": "zh-CN-YunxiNeural",
+  "ok": true,
+  "lat": 0.228,
+  "prob": 0.14
+ }
+]

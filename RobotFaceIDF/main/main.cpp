@@ -22,6 +22,7 @@
 #include "robot.h"
 #include "net.h"
 #include "console.h"
+#include "prof.h"
 
 static_assert(LCD_BAND_W == FACE_RW, "帶狀緩衝寬度要等於臉框寬度");
 
@@ -155,10 +156,14 @@ static void draw_frame() {
     ring_outside();
     prevLo = 0; prevHi = FACE_RH - 1;
   }
+  int64_t tf = prof_now(), tu = tf;
   uint32_t nowUs = micros();
   face.update((nowUs - last) * 1e-6f);
   last = nowUs;
   face.prepare();
+  prof_add(profUpdate, tu);
+  if (profLipUntil && tf < profLipUntil)
+    Con.printf("lip,%lu,%.3f,%.3f\n", (unsigned long)millis(), spk_level(), face.mouthOpen());
 
   bool showVol = ovVolTimer.running(), showTime = ovTimeTimer.running();
   bool showLeft = !showTime && ovTimerTimer.running();   // 計時剩餘 MM:SS（和時間顯示同位置）
@@ -172,21 +177,33 @@ static void draw_frame() {
   int curLo = lo, curHi = hi;
   if (prevLo <= prevHi) { lo = min(lo, prevLo); hi = max(hi, prevHi); }
   prevLo = curLo; prevHi = curHi;
-  if (lo > hi) return;                              // 這幀和上一幀都全黑：不用傳
+  if (lo > hi) { prof_add(profFrame, tf); prof_add_us(profRows, 0); return; }   // 這幀和上一幀都全黑：不用傳
 
+  uint64_t uRaster = 0, uRing = 0, uOv = 0, uWait = 0;
+  int64_t t = prof_now();
   lcdBeginRows(FACE_RX0, FACE_RY0 + lo, FACE_RW, hi - lo + 1);
+  uWait += prof_now() - t;
   for (int y = lo; y <= hi; y += LCD_BAND_ROWS) {
     int rows = min(LCD_BAND_ROWS, hi + 1 - y);
+    t = prof_now();
     uint16_t *buf = lcdBandBuf();
+    int64_t t1 = prof_now(); uWait += t1 - t;
     memset(buf, 0, (size_t)FACE_RW * rows * 2);
     face.raster(buf, y, rows);
+    int64_t t2 = prof_now(); uRaster += t2 - t1;
     ring_band(buf, y, rows);
+    int64_t t3 = prof_now(); uRing += t3 - t2;
     OvBand b = {buf, y, rows};
     if (showVol) ovVolume(b, volume);
     if (showTime) ovTime(b, clock_valid(), tmv.tm_hour, tmv.tm_min);
     if (showLeft) ovTime(b, true, min(left / 60, 99UL), left % 60);
+    uOv += prof_now() - t3;
     lcdPushBand(rows);
   }
+  prof_add_us(profRaster, uRaster); prof_add_us(profRing, uRing);
+  prof_add_us(profOverlay, uOv); prof_add_us(profWait, uWait);
+  prof_add_us(profRows, hi - lo + 1);
+  prof_add(profFrame, tf);
 }
 
 static void fps_report() {

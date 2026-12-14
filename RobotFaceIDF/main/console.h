@@ -11,6 +11,7 @@
 #include "robot.h"
 #include "net.h"
 #include "esp_heap_caps.h"
+#include "prof.h"
 
 static const char *const kFaceName[FACE_COUNT] = {"待機", "聆聽", "思考", "說話", "開心", "生氣", "睡覺", "離線",
                                                   "驚訝", "興奮", "困惑", "害羞", "溫柔"};
@@ -21,7 +22,7 @@ static OneShot demoTimer;
 
 static void console_help() {
   Con.println("w 喚醒 | k 本機指令命中(輪流) | u 沒命中→上傳 | y 筆電回覆(emotion輪流) | g 聽不懂 | x 逾時");
-  Con.println("t 摸頭 | + / - 上滑/下滑調音量 | n 網路通/斷 | v 音量 | p 試聽提示音 | d 輪播 | m 記憶體 | 1~9 a b c e 直接顯示表情 | r 計時 10 秒");
+  Con.println("t 摸頭 | + / - 上滑/下滑調音量 | n 網路通/斷 | v 音量 | p 試聽提示音 | d 輪播 | m 記憶體 | P 效能 | L 嘴型記錄 | 1~9 a b c e 直接顯示表情 | r 計時 10 秒");
   Con.println("（實機：說喚醒詞或按 BOOT 鍵 = 喚醒）");
 }
 
@@ -56,6 +57,28 @@ static void mem_report() {
     if (h) Con.printf(" %s=%u", t, (unsigned)uxTaskGetStackHighWaterMark(h));
   }
   Con.println();
+}
+
+// P：各模組平均耗時（上次按 P 以來），印完歸零
+static void prof_report() {
+  static int64_t since = 0;
+  int64_t now = prof_now();
+  double sec = since ? (now - since) / 1e6 : 0;
+  auto avg = [](const ProfSlot &s) { return s.n ? (double)s.us / s.n : 0.0; };
+  Con.printf("prof 期間 %.1f s\n", sec);
+  Con.printf("prof,mic_pre,%u,%.1f\n", (unsigned)profMicPre.n, avg(profMicPre));
+  Con.printf("prof,mn_detect,%u,%.1f\n", (unsigned)profMn.n, avg(profMn));
+  Con.printf("prof,frame,%u,%.1f\n", (unsigned)profFrame.n, avg(profFrame));
+  Con.printf("prof,update,%u,%.1f\n", (unsigned)profUpdate.n, avg(profUpdate));
+  Con.printf("prof,raster,%u,%.1f\n", (unsigned)profRaster.n, avg(profRaster));
+  Con.printf("prof,ring,%u,%.1f\n", (unsigned)profRing.n, avg(profRing));
+  Con.printf("prof,overlay,%u,%.1f\n", (unsigned)profOverlay.n, avg(profOverlay));
+  Con.printf("prof,spi_wait,%u,%.1f\n", (unsigned)profWait.n, avg(profWait));
+  Con.printf("prof,rows,%u,%.1f\n", (unsigned)profRows.n, avg(profRows));
+  for (ProfSlot *s : {&profMicPre, &profMn, &profFrame, &profUpdate, &profRaster, &profRing, &profOverlay, &profWait, &profRows}) {
+    s->us = 0; s->n = 0;
+  }
+  since = now;
 }
 
 static void handleKey(char c) {
@@ -95,6 +118,8 @@ static void handleKey(char c) {
       sndIdx = (sndIdx + 1) % SND_COUNT; break;
     case 'd': demo_set(!demo); break;
     case 'm': mem_report(); break;
+    case 'P': prof_report(); break;
+    case 'L': profLipUntil = prof_now() + 6000000; Con.println("嘴型記錄 6 秒"); break;
     case '?': console_help(); break;
   }
 }

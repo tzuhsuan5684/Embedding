@@ -12,6 +12,7 @@
 // 完全沒人說話的情況不回報，由 S2 的 6 秒計時器處理（EV_TIMEOUT）。
 // 喇叭出聲時（spk_active）暫停辨識，避免機器人聽到自己的聲音而誤觸發。
 #pragma once
+#include "prof.h"
 #include <Arduino.h>
 #include <atomic>
 #include "driver/i2s_std.h"
@@ -108,6 +109,7 @@ static void srFail(const char *why) {
 static bool srReadChunk(int32_t *raw, int16_t *pcm, int n, int &rms) {
   size_t got = 0, need = n * sizeof(int32_t);
   if (i2s_channel_read(srRx, raw, need, &got, 200) != ESP_OK || got < need) return false;
+  int64_t tp = prof_now();
   uint64_t sum = 0;                                  // 整數累加：S3 的 FPU 只有單精度，double 是軟體模擬
   for (int i = 0; i < n; i++) {
     int32_t v = raw[i] >> kSrMicShift;
@@ -115,6 +117,7 @@ static bool srReadChunk(int32_t *raw, int16_t *pcm, int n, int &rms) {
     pcm[i] = (int16_t)v; sum += (uint32_t)(v * v);
   }
   rms = (int)sqrtf((float)(sum / n));
+  prof_add(profMicPre, tp);
   return true;
 }
 
@@ -173,7 +176,9 @@ static void srTask(void *) {
       srRecLen = len + n;
     }
 
+    int64_t tmn = prof_now();
     esp_mn_state_t st = mn->detect(md, pcm);
+    prof_add(profMn, tmn);
     if (srWant != session) continue;                   // 辨識期間模式已改變，丟棄結果
 
     // 聆聽中：說過話、而且已經安靜一段時間 → 當作講完了，沒命中指令就上傳

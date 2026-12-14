@@ -1,0 +1,67 @@
+{
+ "a": [
+  {
+   "detect_ws": 0.163,
+   "to_offline": 3.212,
+   "server_boot": 2.27,
+   "reconnect_after_listen": 0.87,
+   "back_online_after_listen": 0.923
+  }
+ ],
+ "b": [
+  {
+   "t": 3.095,
+   "to": "S7_OFFLINE"
+  }
+ ],
+ "c": [
+  {
+   "t": 10.839,
+   "to": "S7_OFFLINE",
+   "ws_drop": 10.839,
+   "lines": [
+    "S2_LISTEN -> S4_UPLOAD",
+    "WS: 上傳完成（878 ms）",
+    "S4_UPLOAD -> S5_WAIT_REPLY",
+    "WS: 與筆電斷線，稍後重連",
+    "S5_WAIT_REPLY -> S7_OFFLINE"
+   ]
+  }
+ ],
+ "d": {
+  "cmd": [
+   "  本機指令: 開心一點",
+   "  本機指令: 開心一點",
+   "  本機指令: 開心一點"
+  ],
+  "q": [
+   {
+    "to": "S7_OFFLINE",
+    "t": 0.881
+   }
+  ]
+ },
+ "e": [
+  {
+   "to_offline": null,
+   "ws_back": 4.273,
+   "online": 4.273,
+   "lines": [
+    "手動斷開 WiFi",
+    "I (2515793) wifi:state: run -> init (0x0)",
+    "WiFi 斷線，原因 8（ASSOC_LEAVE）",
+    "WS: 與筆電斷線，稍後重連",
+    "WS: 與筆電斷線，稍後重連",
+    "S7_OFFLINE -> S1_IDLE",
+    "WS: 與筆電斷線，稍後重連",
+    "WS: 與筆電斷線，稍後重連",
+    "WS: 與筆電斷線，稍後重連",
+    "WS: 與筆電斷線，稍後重連",
+    "WS: 與筆電斷線，稍後重連",
+    "手動重連 WiFi",
+    "I (2535812) wifi:state: init -> auth (0xb0)",
+    "I (2535819) wifi:state: auth -> assoc (0x0)"
+   ]
+  }
+ ]
+}

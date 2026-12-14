@@ -1,0 +1,50 @@
+[
+ {
+  "mode": "touch",
+  "to": "S1_IDLE",
+  "t_state": 0.031,
+  "server_cancel": true,
+  "spk_stop": null,
+  "wake_detected": false
+ },
+ {
+  "mode": "touch",
+  "to": "S1_IDLE",
+  "t_state": 0.066,
+  "server_cancel": true,
+  "spk_stop": null,
+  "wake_detected": false
+ },
+ {
+  "mode": "boot",
+  "to": "S2_LISTEN",
+  "t_state": 0.029,
+  "server_cancel": true,
+  "spk_stop": null,
+  "wake_detected": false
+ },
+ {
+  "mode": "boot",
+  "to": "S2_LISTEN",
+  "t_state": 0.047,
+  "server_cancel": true,
+  "spk_stop": null,
+  "wake_detected": false
+ },
+ {
+  "mode": "voice",
+  "to": null,
+  "t_state": null,
+  "server_cancel": false,
+  "spk_stop": null,
+  "wake_detected": false
+ },
+ {
+  "mode": "voice",
+  "to": null,
+  "t_state": null,
+  "server_cancel": false,
+  "spk_stop": null,
+  "wake_detected": false
+ }
+]

@@ -1,0 +1,322 @@
+[
+ {
+  "text": "計時三分鐘",
+  "expect": "timer",
+  "sec": 180,
+  "got": "timer",
+  "gsec": 180,
+  "ok": true,
+  "ms": 0.2,
+  "reply": "好！幫你計時三分鐘，時間到我會叫你。"
+ },
+ {
+  "text": "幫我計時五分鐘",
+  "expect": "timer",
+  "sec": 300,
+  "got": "timer",
+  "gsec": 300,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好！幫你計時五分鐘，時間到我會叫你。"
+ },
+ {
+  "text": "計時一分半",
+  "expect": "timer",
+  "sec": 90,
+  "got": "timer",
+  "gsec": 90,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好！幫你計時一分三十秒，時間到我會叫你。"
+ },
+ {
+  "text": "倒數十秒",
+  "expect": "timer",
+  "sec": 10,
+  "got": "timer",
+  "gsec": 10,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好！幫你計時十秒，時間到我會叫你。"
+ },
+ {
+  "text": "計時90秒",
+  "expect": "timer",
+  "sec": 90,
+  "got": "timer",
+  "gsec": 90,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好！幫你計時一分三十秒，時間到我會叫你。"
+ },
+ {
+  "text": "幫我定時二十分鐘",
+  "expect": "timer",
+  "sec": 1200,
+  "got": "timer",
+  "gsec": 1200,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好！幫你計時二十分鐘，時間到我會叫你。"
+ },
+ {
+  "text": "一個半小時後提醒我",
+  "expect": "timer",
+  "sec": 5400,
+  "got": "timer",
+  "gsec": 5400,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好！幫你計時一小時三十分鐘，時間到我會叫你。"
+ },
+ {
+  "text": "計時半分鐘",
+  "expect": "timer",
+  "sec": 30,
+  "got": "timer",
+  "gsec": 30,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好！幫你計時三十秒，時間到我會叫你。"
+ },
+ {
+  "text": "計時兩分鐘",
+  "expect": "timer",
+  "sec": 120,
+  "got": "timer",
+  "gsec": 120,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好！幫你計時二分鐘，時間到我會叫你。"
+ },
+ {
+  "text": "計時十五分鐘",
+  "expect": "timer",
+  "sec": 900,
+  "got": "timer",
+  "gsec": 900,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好！幫你計時十五分鐘，時間到我會叫你。"
+ },
+ {
+  "text": "取消計時",
+  "expect": "timer_stop",
+  "sec": 0,
+  "got": "timer_stop",
+  "gsec": 0,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好，計時取消了。"
+ },
+ {
+  "text": "停止計時",
+  "expect": "timer_stop",
+  "sec": 0,
+  "got": "timer_stop",
+  "gsec": 0,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好，計時取消了。"
+ },
+ {
+  "text": "把計時器關掉",
+  "expect": "timer_stop",
+  "sec": 0,
+  "got": "timer_stop",
+  "gsec": 0,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "好，計時取消了。"
+ },
+ {
+  "text": "幫我計時",
+  "expect": "timer_ask",
+  "sec": 0,
+  "got": "timer_ask",
+  "gsec": 0,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "要計時多久呢？可以說「計時三分鐘」。"
+ },
+ {
+  "text": "現在幾點",
+  "expect": "time",
+  "sec": null,
+  "got": "time",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "現在是下午一點三十六分喔！"
+ },
+ {
+  "text": "現在幾點了？",
+  "expect": "time",
+  "sec": null,
+  "got": "time",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "現在是下午一點三十六分喔！"
+ },
+ {
+  "text": "現在時間是幾點",
+  "expect": "time",
+  "sec": null,
+  "got": "time",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "現在是下午一點三十六分喔！"
+ },
+ {
+  "text": "今天有什麼行程",
+  "expect": "agenda",
+  "sec": null,
+  "got": "agenda",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.1,
+  "reply": "今天沒有排行程，可以好好休息。"
+ },
+ {
+  "text": "明天的課表是什麼",
+  "expect": "agenda",
+  "sec": null,
+  "got": "agenda",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "明天沒有排行程，可以好好休息。"
+ },
+ {
+  "text": "我今天要幹嘛",
+  "expect": "agenda",
+  "sec": null,
+  "got": "agenda",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "今天沒有排行程，可以好好休息。"
+ },
+ {
+  "text": "我幾點要吃藥",
+  "expect": "remind",
+  "sec": null,
+  "got": "remind",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": "今天沒有設定提醒喔，可以在設定網頁加上去。"
+ },
+ {
+  "text": "今天天氣怎麼樣",
+  "expect": "weather",
+  "sec": null,
+  "got": "weather",
+  "gsec": null,
+  "ok": true,
+  "ms": 773.5,
+  "reply": null
+ },
+ {
+  "text": "明天會不會下雨",
+  "expect": "weather",
+  "sec": null,
+  "got": "weather",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": null
+ },
+ {
+  "text": "外面冷不冷",
+  "expect": "weather",
+  "sec": null,
+  "got": "weather",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": null
+ },
+ {
+  "text": "要不要帶傘",
+  "expect": "weather",
+  "sec": null,
+  "got": "weather",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": null
+ },
+ {
+  "text": "我叫小明",
+  "expect": "llm",
+  "sec": null,
+  "got": "llm",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.8,
+  "reply": null
+ },
+ {
+  "text": "我是誰",
+  "expect": "name",
+  "sec": null,
+  "got": "name",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.1,
+  "reply": "你是小明呀！我當然記得你。"
+ },
+ {
+  "text": "講個笑話",
+  "expect": "llm",
+  "sec": null,
+  "got": "llm",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": null
+ },
+ {
+  "text": "你喜歡什麼顏色",
+  "expect": "llm",
+  "sec": null,
+  "got": "llm",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": null
+ },
+ {
+  "text": "我今天好累喔",
+  "expect": "llm",
+  "sec": null,
+  "got": "llm",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": null
+ },
+ {
+  "text": "你可以做什麼",
+  "expect": "llm",
+  "sec": null,
+  "got": "llm",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": null
+ },
+ {
+  "text": "推薦我一本書",
+  "expect": "llm",
+  "sec": null,
+  "got": "llm",
+  "gsec": null,
+  "ok": true,
+  "ms": 0.0,
+  "reply": null
+ }
+]
